@@ -1,0 +1,3781 @@
+diff --git a/Assets/Scripts/Assembly-CSharp/AssetBundleManager.cs b/Assets/Scripts/Assembly-CSharp/AssetBundleManager.cs
+index c5bfdf29..9ee214c7 100644
+--- a/Assets/Scripts/Assembly-CSharp/AssetBundleManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/AssetBundleManager.cs
+@@ -1,126 +1,30 @@
+-using System;
+-using System.Collections;
+-using System.Collections.Generic;
+-using System.IO;
++using Maimai.CrossPlatform.Content;
+ using MAI2.Util;
+ using Manager;
++using Maimai.CrossPlatform.Core;
+ using UnityEngine;
+ 
+ [ProjectPrefs("AssetBundleRootDirectory", "アセットバンドルの対象となるルートディレクトリへのPath", "AssetBundle", typeof(string))]
+ public class AssetBundleManager
+ {
+ 	public const string ASSETBUNDLE_ROOT_DIRECTORY = "AssetBundleRootDirectory";
+-
+-	private const int threadCount = 16;
+-
+ 	public bool isDone;
++	private readonly DesktopAssetBundles bundles;
+ 
+-	private MonoBehaviour coroutineObject;
+-
+-	private Dictionary<string, AssetBundle> cacheAssetBundleDic;
+-
+-	private AssetBundleManifest manifest;
+-
+-	private Queue<string> queue;
+-
+-	private string directoryPath;
+-
+-	private int totalNumber;
+-
+-	private float progress;
+-
+-	public AssetBundleManager(string assetbundleDirectoryPath, MonoBehaviour coroutineObject)
++	public AssetBundleManager()
+ 	{
+-		this.coroutineObject = coroutineObject;
+-		cacheAssetBundleDic = new Dictionary<string, AssetBundle>();
+-		string assetBundlePath = Singleton<OptionDataManager>.Instance.GetAssetBundlePath("AssetBundleImages");
+-		if (File.Exists(assetBundlePath))
+-		{
+-			AssetBundle assetBundle = AssetBundle.LoadFromFile(assetBundlePath);
+-			manifest = assetBundle.LoadAsset<AssetBundleManifest>("assetbundlemanifest");
+-		}
++		if (!GameContent.Remote) bundles = new DesktopAssetBundles(Singleton<OptionDataManager>.Instance.GetAssetBundlePath);
+ 	}
+ 
+-	public float GetLoadProgress()
+-	{
+-		return progress;
+-	}
++	public float GetLoadProgress() => isDone ? 1f : 0f;
++	public string[] GetAllAssetBundlePathNames() => GameContent.Remote ? RemoteAssets.Names() : bundles.Names;
++	public void LoadAllAssetBundle() => isDone = true; // Individual bundles open on first use.
+ 
+-	public string[] GetAllAssetBundlePathNames()
+-	{
+-		if (manifest != null)
+-		{
+-			return manifest.GetAllAssetBundles();
+-		}
+-		return null;
+-	}
++	private static string AssetName(string path) => "Assets/" + ProjectPrefs.GetString(ASSETBUNDLE_ROOT_DIRECTORY) + path;
+ 
+-	public void LoadAllAssetBundle()
+-	{
+-		if (manifest != null)
+-		{
+-			queue = new Queue<string>(manifest.GetAllAssetBundles());
+-			totalNumber = queue.Count;
+-			for (int i = 0; i < 16; i++)
+-			{
+-				coroutineObject.StartCoroutine(LoadAssetBundleAsync(queue, OnSucess));
+-			}
+-			coroutineObject.StartCoroutine(CheckAllLoadEnded(queue));
+-			return;
+-		}
+-		throw new Exception("Manifestが存在していません");
+-	}
++	public T LoadAsset<T>(string assetPath) where T : UnityEngine.Object =>
++		GameContent.Remote ? RemoteAssets.Load<T>(assetPath) : bundles.ForAsset(assetPath)?.LoadAsset<T>(AssetName(assetPath));
+ 
+-	private IEnumerator CheckAllLoadEnded(Queue<string> queue)
+-	{
+-		yield return new WaitWhile(delegate
+-		{
+-			progress = 1f - (float)queue.Count / (float)totalNumber;
+-			return queue.Count > 0;
+-		});
+-		isDone = true;
+-	}
+-
+-	private IEnumerator LoadAssetBundleAsync(Queue<string> queue, Action<string, AssetBundle> onSucess)
+-	{
+-		while (queue.Count > 0)
+-		{
+-			string path = queue.Dequeue();
+-			AssetBundleCreateRequest requeset = AssetBundle.LoadFromFileAsync(Singleton<OptionDataManager>.Instance.GetAssetBundlePath(path));
+-			yield return new WaitWhile(() => !requeset.isDone);
+-			OnSucess(path, requeset.assetBundle);
+-		}
+-	}
+-
+-	private void OnSucess(string name, AssetBundle loadedAssetBundle)
+-	{
+-		try
+-		{
+-			string text = name.ToLower();
+-			string extension = Path.GetExtension(text);
+-			cacheAssetBundleDic.Add(text.Replace(extension, string.Empty), loadedAssetBundle);
+-		}
+-		catch
+-		{
+-		}
+-	}
+-
+-	public T LoadAsset<T>(string assetPath) where T : UnityEngine.Object
+-	{
+-		string name = "Assets/" + ProjectPrefs.GetString("AssetBundleRootDirectory") + assetPath;
+-		string text = assetPath.ToLower();
+-		string extension = Path.GetExtension(text);
+-		text = text.Replace(extension, string.Empty);
+-		if (cacheAssetBundleDic.ContainsKey(text))
+-		{
+-			return cacheAssetBundleDic[text].LoadAsset<T>(name);
+-		}
+-		return null;
+-	}
+-
+-	public AssetBundleRequest LoadAssetAsync<T>(string assetPath) where T : UnityEngine.Object
+-	{
+-		string name = "Assets/" + ProjectPrefs.GetString("AssetBundleRootDirectory") + assetPath;
+-		return cacheAssetBundleDic[assetPath].LoadAssetAsync<T>(name);
+-	}
++	public AssetBundleRequest LoadAssetAsync<T>(string assetPath) where T : UnityEngine.Object =>
++		bundles?.ForAsset(assetPath)?.LoadAssetAsync<T>(AssetName(assetPath));
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/AssetManager.cs b/Assets/Scripts/Assembly-CSharp/AssetManager.cs
+index c7f1bbef..baba90e9 100644
+--- a/Assets/Scripts/Assembly-CSharp/AssetManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/AssetManager.cs
+@@ -1,4 +1,3 @@
+-using System.IO;
+ using MAI2.Util;
+ using Manager;
+ using Manager.MaiStudio;
+@@ -49,7 +48,7 @@ public class AssetManager
+ 
+ 	public const string FestaImageDummyName = "FST_Image/UI_FST_Image_000000.png";
+ 
+-	public const string FestaRightsDummyName = "FST_Image/UI_FST_Rights_000000.png";
++	public const string FestaRightsDummyName = "FST_Rights/UI_FST_Rights_000000.png";
+ 
+ 	public const string PassBGDummyName = "PassBG/UI_PassBG_000000.png";
+ 
+@@ -71,8 +70,7 @@ public class AssetManager
+ 
+ 	public AssetManager(MonoBehaviour monoBehaviour)
+ 	{
+-		string fullPath = Path.GetFullPath(Path.Combine(Application.streamingAssetsPath, "A000/AssetBundleImages/"));
+-		assetBundleManager = new AssetBundleManager(fullPath, monoBehaviour);
++		assetBundleManager = new AssetBundleManager();
+ 	}
+ 
+ 	public void Initialize()
+@@ -545,7 +543,7 @@ public class AssetManager
+ 		Texture2D texture2D = LoadAsset<Texture2D>(filename);
+ 		if (texture2D == null)
+ 		{
+-			texture2D = LoadAsset<Texture2D>("FST_Image/UI_FST_Rights_000000.png");
++			texture2D = LoadAsset<Texture2D>(FestaRightsDummyName);
+ 		}
+ 		return texture2D;
+ 	}
+diff --git a/Assets/Scripts/Assembly-CSharp/BlackoutFadeProcess.cs b/Assets/Scripts/Assembly-CSharp/BlackoutFadeProcess.cs
+index c3bd5467..ce5b8902 100644
+--- a/Assets/Scripts/Assembly-CSharp/BlackoutFadeProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/BlackoutFadeProcess.cs
+@@ -86,6 +86,7 @@ public class BlackoutFadeProcess : ProcessBase
+ 		fadeObject[0] = CreateInstanceAndSetParent(prefs, container.LeftMonitor);
+ 		fadeObject[1] = CreateInstanceAndSetParent(prefs, container.RightMonitor);
+ 		GameObject specialEffectPrefab = AssetManager.Instance().GetSpecialEffectPrefab("ChangeScreen_Blackout");
++		if (Maimai.CrossPlatform.Content.GameContent.Remote) { isFading = true; return; }
+ 		GameObject prefs2 = specialEffectPrefab;
+ 		for (int i = 0; i < 2; i++)
+ 		{
+@@ -131,6 +132,14 @@ public class BlackoutFadeProcess : ProcessBase
+ 		{
+ 			return;
+ 		}
++		if (Maimai.CrossPlatform.Content.GameContent.Remote)
++		{
++			bool finishing = state == FadeState.DoFadeIn;
++			ProcessingProcess();
++			if (finishing) container.processManager.ReleaseProcess(this);
++			isFading = false;
++			return;
++		}
+ 		AnimatorStateInfo currentAnimatorStateInfo = animator[1, 0].GetCurrentAnimatorStateInfo(0);
+ 		switch (state)
+ 		{
+diff --git a/Assets/Scripts/Assembly-CSharp/Comio/ComParam.cs b/Assets/Scripts/Assembly-CSharp/Comio/ComParam.cs
+index 04dffddb..f622269c 100644
+--- a/Assets/Scripts/Assembly-CSharp/Comio/ComParam.cs
++++ b/Assets/Scripts/Assembly-CSharp/Comio/ComParam.cs
+@@ -1,4 +1,8 @@
++#if MAIMAI_ENABLE_SERIAL
+ using System.IO.Ports;
++#else
++using Maimai.CrossPlatform.Serial;
++#endif
+ 
+ namespace Comio
+ {
+diff --git a/Assets/Scripts/Assembly-CSharp/Comio/Host.cs b/Assets/Scripts/Assembly-CSharp/Comio/Host.cs
+index 861a3e55..5a4a739d 100644
+--- a/Assets/Scripts/Assembly-CSharp/Comio/Host.cs
++++ b/Assets/Scripts/Assembly-CSharp/Comio/Host.cs
+@@ -1,7 +1,11 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Diagnostics;
++#if MAIMAI_ENABLE_SERIAL
+ using System.IO.Ports;
++#else
++using Maimai.CrossPlatform.Serial;
++#endif
+ using System.Threading;
+ 
+ namespace Comio
+@@ -42,6 +46,7 @@ namespace Comio
+ 			}
+ 		}
+ 
++#if MAIMAI_ENABLE_SERIAL
+ 		private enum Mode
+ 		{
+ 			Init = 0,
+@@ -471,5 +476,15 @@ namespace Comio
+ 				}
+ 			}
+ 		}
++#else
++		public Host() { }
++		public Host(InitParam initParam) { }
++		public bool Initialize() => false;
++		public void Terminate() { }
++		public bool IsOpened() => false;
++		public bool RegisterBoard(BoardBase board) => false;
++		public bool ReqHaltBoard() => false;
++		public void Execute() { }
++#endif
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/DebugGameMainObject.cs b/Assets/Scripts/Assembly-CSharp/DebugGameMainObject.cs
+index 5f930fa3..49d4e13e 100644
+--- a/Assets/Scripts/Assembly-CSharp/DebugGameMainObject.cs
++++ b/Assets/Scripts/Assembly-CSharp/DebugGameMainObject.cs
+@@ -17,7 +17,6 @@ using Net.VO.Mai2;
+ using PartyLink;
+ using Process;
+ using UnityEngine;
+-using UnityEngine.Analytics;
+ 
+ public class DebugGameMainObject : MonoBehaviour
+ {
+@@ -90,19 +89,25 @@ public class DebugGameMainObject : MonoBehaviour
+ 
+ 	private bool isInitialized;
+ 
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_NATIVE_PRELOAD
+ 	[DllImport("PreLoad")]
+ 	private static extern void datasec_preload();
++#endif
+ 
+ 	private void Awake()
+ 	{
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_NATIVE_PRELOAD
+ 		datasec_preload();
++#endif
+ 		Singleton<SystemConfig>.Instance.initialize();
+ 		InitializeCriGameObject();
+ 		SingletonStateMachine<AmManager, AmManager.EState>.Instance.Initialize();
+ 		QualitySettings.maxQueuedFrames = 0;
+ 		Time.fixedDeltaTime = 1f / 60f;
+-		Analytics.enabled = false;
+-		Analytics.deviceStatsEnabled = false;
++#if ENABLE_CLOUD_SERVICES_ANALYTICS
++		UnityEngine.Analytics.Analytics.enabled = false;
++		UnityEngine.Analytics.Analytics.deviceStatsEnabled = false;
++#endif
+ 		Camera.main.backgroundColor = Color.black;
+ 		main = new GameMain();
+ 		CommonPrefab.CreatePrefab();
+@@ -139,7 +144,7 @@ public class DebugGameMainObject : MonoBehaviour
+ 		{
+ 			return;
+ 		}
+-		if (!isInitialized && Core.IsReady)
++		if (!isInitialized && Core.IsReady && Maimai.CrossPlatform.Content.ContentBootstrap.Ready)
+ 		{
+ 			GameMain gameMain = main;
+ 			if (gameMain != null)
+@@ -299,7 +304,9 @@ public class DebugGameMainObject : MonoBehaviour
+ 		GameObject gameObject = new GameObject("CRIWARE");
+ 		UnityEngine.Object.DontDestroyOnLoad(gameObject);
+ 		_criParent = gameObject.transform;
++#if MAIMAI_USE_CRIWARE
+ 		WasapiExclusive.Intialize();
+ 		UnityEngine.Object.Instantiate(_prefabCriWareLibraryInitializer, _criParent);
++#endif
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/IO/NewTouchPanel.cs b/Assets/Scripts/Assembly-CSharp/IO/NewTouchPanel.cs
+index 1a8dc857..c6052031 100644
+--- a/Assets/Scripts/Assembly-CSharp/IO/NewTouchPanel.cs
++++ b/Assets/Scripts/Assembly-CSharp/IO/NewTouchPanel.cs
+@@ -1,9 +1,13 @@
+ using System;
+ using System.Collections.Generic;
+ using System.Diagnostics;
++#if MAIMAI_ENABLE_SERIAL
+ using System.IO.Ports;
++#endif
+ using System.Linq;
++#if MAIMAI_ENABLE_SERIAL
+ using System.Threading;
++#endif
+ using MAI2.Util;
+ using MAI2System;
+ using Manager;
+@@ -103,10 +107,12 @@ namespace IO
+ 		public string[] PortName = new string[2] { "COM3", "COM4" };
+ 
+ 		public int BaudRate = 9600;
++#if MAIMAI_ENABLE_SERIAL
+ 
+ 		private SerialPort _serialPort;
+ 
+ 		private Thread _thread;
++#endif
+ 
+ 		private bool _isRunning;
+ 
+@@ -139,8 +145,10 @@ namespace IO
+ 		public TouchpanelLevelState StateWrite;
+ 
+ 		private int _levelWrite = 5;
++#if MAIMAI_ENABLE_SERIAL
+ 
+ 		public Mutex Mutex = new Mutex();
++#endif
+ 
+ 		private ulong _lastPanelData;
+ 
+@@ -321,11 +329,20 @@ namespace IO
+ 		public void Initialize(uint index)
+ 		{
+ 			_monitorIndex = index;
+-			Start();
++#if MAIMAI_ENABLE_SERIAL
++			if (!Singleton<SystemConfig>.Instance.config.IsDummyTouchPanel)
++			{
++				Start();
++				return;
++			}
++#endif
++			Status = StatusEnum.Drive;
+ 		}
+ 
+ 		public void Execute()
+ 		{
++#if MAIMAI_ENABLE_SERIAL
++			if (Singleton<SystemConfig>.Instance.config.IsDummyTouchPanel) return;
+ 			if (Status == StatusEnum.Drive)
+ 			{
+ 				Mutex.WaitOne();
+@@ -350,13 +367,17 @@ namespace IO
+ 				Close();
+ 				Status = StatusEnum.Error;
+ 			}
++#endif
+ 		}
+ 
+ 		public void Terminate()
+ 		{
++#if MAIMAI_ENABLE_SERIAL
+ 			Close();
++#endif
+ 		}
+ 
++#if MAIMAI_ENABLE_SERIAL
+ 		private void Start()
+ 		{
+ 			Close();
+@@ -647,6 +668,7 @@ namespace IO
+ 			}
+ 		}
+ 
++#endif
+ 		private void Parse()
+ 		{
+ 			if (_buff[0] == 40 && _buff[8] == 41)
+diff --git a/Assets/Scripts/Assembly-CSharp/IO/QRImage.cs b/Assets/Scripts/Assembly-CSharp/IO/QRImage.cs
+index 58dbd18e..fd20efbb 100644
+--- a/Assets/Scripts/Assembly-CSharp/IO/QRImage.cs
++++ b/Assets/Scripts/Assembly-CSharp/IO/QRImage.cs
+@@ -1,4 +1,4 @@
+-using System.Runtime.InteropServices;
++using Maimai.CrossPlatform.QR;
+ using UnityEngine;
+ 
+ namespace IO
+@@ -57,14 +57,11 @@ namespace IO
+ 			239, 80, 177, 205, 41, 78
+ 		};
+ 
+-		[DllImport("QR_Image")]
+-		public static extern int QRGetSize(int version);
++		public static int QRGetSize(int version) => ZXingQrEncoder.QRGetSize(version);
+ 
+-		[DllImport("QR_Image")]
+-		public static extern int QREncode(byte[] dst, int errorCorrectLevel, int version, int srcSize, byte[] src);
++		public static int QREncode(byte[] dst, int errorCorrectLevel, int version, int srcSize, byte[] src) => ZXingQrEncoder.QREncode(dst, errorCorrectLevel, version, srcSize, src);
+ 
+-		[DllImport("QR_Image")]
+-		public static extern int QREncodeString(byte[] dst, int errorCorrectLevel, int version, string src);
++		public static int QREncodeString(byte[] dst, int errorCorrectLevel, int version, string src) => ZXingQrEncoder.QREncodeString(dst, errorCorrectLevel, version, src);
+ 
+ 		public static int getSize(int version)
+ 		{
+@@ -111,9 +108,7 @@ namespace IO
+ 		public static Color32[] encode(out int size, byte[] src, int cellSize, int margin, int errorCorrectLevel = 1, int version = 1)
+ 		{
+ 			size = 0;
+-			int size2 = getSize(version);
+-			byte[] array = new byte[size2 * size2];
+-			int num = QREncode(array, errorCorrectLevel, version, src.Length, src);
++			int num = ZXingQrEncoder.QREncode(out byte[] array, errorCorrectLevel, src?.Length ?? 0, src);
+ 			if (num < 0)
+ 			{
+ 				return null;
+@@ -124,9 +119,7 @@ namespace IO
+ 		public static Color32[] encode(out int size, string src, int cellSize, int margin, int errorCorrectLevel = 1, int version = 1)
+ 		{
+ 			size = 0;
+-			int size2 = getSize(version);
+-			byte[] array = new byte[size2 * size2];
+-			int num = QREncodeString(array, errorCorrectLevel, version, src);
++			int num = ZXingQrEncoder.QREncodeString(out byte[] array, errorCorrectLevel, src);
+ 			if (num < 0)
+ 			{
+ 				return null;
+diff --git a/Assets/Scripts/Assembly-CSharp/MAI2System/Config.cs b/Assets/Scripts/Assembly-CSharp/MAI2System/Config.cs
+index 6d70610d..f76b4eb9 100644
+--- a/Assets/Scripts/Assembly-CSharp/MAI2System/Config.cs
++++ b/Assets/Scripts/Assembly-CSharp/MAI2System/Config.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System.Text;
+ using AMDaemon;
+ using MAI2.Util;
+@@ -154,10 +155,10 @@ namespace MAI2System
+ 
+ 		public void initialize()
+ 		{
+-			using (IniFile iniFile = new IniFile("mai2.ini"))
++			using (IniFile iniFile = new IniFile(CrossPlatformPaths.ResolveConfigPath("mai2.ini")))
+ 			{
+ 				bool flag = false;
+-				iniFile.clear();
++				var runtime = CrossPlatformRuntimeConfig.Current;
+ 				IsDebugDisp = iniFile.getValue("Debug", "DebugDisp", flag);
+ 				IsAllOpen = iniFile.getValue("Debug", "AllOpen", false);
+ 				IsAutoPlay = iniFile.getValue("Debug", "AutoPlay", false);
+@@ -192,14 +193,14 @@ namespace MAI2System
+ 				NotesDesign = iniFile.getValue("FumenEditor", "NotesDesign", 0);
+ 				HoldDesign = iniFile.getValue("FumenEditor", "HoldDesign", 1);
+ 				SlideDesign = iniFile.getValue("FumenEditor", "SlideDesign", 1);
+-				IsTarget = iniFile.getValue("AM", "Target", !flag);
+-				IsDummyTouchPanel = iniFile.getValue("AM", "DummyTouchPanel", flag);
+-				IsDummyLed = iniFile.getValue("AM", "DummyLED", flag);
+-				IsDummyQrCamera = iniFile.getValue("AM", "DummyCodeCamera", flag);
+-				IsDummyPhotoCamera = iniFile.getValue("AM", "DummyPhotoCamera", flag);
+-				IsIgnoreError = iniFile.getValue("AM", "IgnoreError", false);
+-				IsUseNetwork = iniFile.getValue("Network", "UseNetwork", true);
+-				Is8Ch = iniFile.getValue("Sound", "Sound8Ch", true);
++				IsTarget = runtime.IsTarget;
++				IsDummyTouchPanel = iniFile.getValue("AM", "DummyTouchPanel", runtime.IsDummyTouchPanel);
++				IsDummyLed = iniFile.getValue("AM", "DummyLED", runtime.IsDummyLed);
++				IsDummyQrCamera = iniFile.getValue("AM", "DummyCodeCamera", runtime.IsDummyQrCamera);
++				IsDummyPhotoCamera = iniFile.getValue("AM", "DummyPhotoCamera", runtime.IsDummyPhotoCamera);
++				IsIgnoreError = iniFile.getValue("AM", "IgnoreError", runtime.IsIgnoreError);
++				IsUseNetwork = runtime.IsUseNetwork && iniFile.getValue("Network", "UseNetwork", runtime.IsUseNetwork);
++				Is8Ch = iniFile.getValue("Sound", "Sound8Ch", runtime.Is8Ch);
+ 				DebugMajorVersion = iniFile.getValue("DebugVersion", "DebugMajorVersion", -1);
+ 				DebugMinorVersion = iniFile.getValue("DebugVersion", "DebugMinorVersion", -1);
+ 				DebugReleaseVersion = iniFile.getValue("DebugVersion", "DebugReleaseVersion", -1);
+@@ -208,7 +209,7 @@ namespace MAI2System
+ 
+ 		public void initializeAfterAMDaemonReady()
+ 		{
+-			Singleton<DataManager>.Instance.SetDirs(Application.streamingAssetsPath, AppImage.OptionMountRootPath);
++			Singleton<DataManager>.Instance.SetDirs(CrossPlatformPaths.DataRoot, AppImage.OptionMountRootPath);
+ 			Singleton<DataManager>.Instance.SetupConfig();
+ 			int majorNo = ((DebugMajorVersion >= 0) ? DebugMajorVersion : SingletonStateMachine<AmManager, AmManager.EState>.Instance.VersionNo.majorNo);
+ 			int minorNo = ((DebugMinorVersion >= 0) ? DebugMinorVersion : SingletonStateMachine<AmManager, AmManager.EState>.Instance.VersionNo.minorNo);
+diff --git a/Assets/Scripts/Assembly-CSharp/MAI2System/Path.cs b/Assets/Scripts/Assembly-CSharp/MAI2System/Path.cs
+index eefb3580..fae20820 100644
+--- a/Assets/Scripts/Assembly-CSharp/MAI2System/Path.cs
++++ b/Assets/Scripts/Assembly-CSharp/MAI2System/Path.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System.Collections.Generic;
+ using System.IO;
+ using MAI2.Util;
+@@ -41,7 +42,7 @@ namespace MAI2System
+ 					}
+ 					else
+ 					{
+-						_binPath = Application.dataPath + "/../bin/";
++						_binPath = CrossPlatformPaths.WritableRoot + "/bin/";
+ 					}
+ 				}
+ 				return _binPath;
+@@ -52,7 +53,7 @@ namespace MAI2System
+ 		{
+ 			get
+ 			{
+-				if (string.IsNullOrEmpty(_binPath))
++				if (string.IsNullOrEmpty(_firmPath))
+ 				{
+ 					if (Singleton<SystemConfig>.Instance.config.IsTarget)
+ 					{
+@@ -60,7 +61,7 @@ namespace MAI2System
+ 					}
+ 					else
+ 					{
+-						_firmPath = Application.dataPath + "/../firm/";
++						_firmPath = CrossPlatformPaths.WritableRoot + "/firm/";
+ 					}
+ 				}
+ 				return _firmPath;
+@@ -79,7 +80,7 @@ namespace MAI2System
+ 					}
+ 					else
+ 					{
+-						_logPath = Application.dataPath + "/../Errorlog/";
++						_logPath = CrossPlatformPaths.WritableRoot + "/Errorlog/";
+ 					}
+ 				}
+ 				return _logPath;
+@@ -98,7 +99,7 @@ namespace MAI2System
+ 					}
+ 					else
+ 					{
+-						_photoPath = Application.dataPath + "/../FaceIconCapture/";
++						_photoPath = CrossPlatformPaths.WritableRoot + "/FaceIconCapture/";
+ 					}
+ 				}
+ 				return _photoPath;
+@@ -117,7 +118,7 @@ namespace MAI2System
+ 					}
+ 					else
+ 					{
+-						_uploadPath = Application.dataPath + "/../UploadData/";
++						_uploadPath = CrossPlatformPaths.WritableRoot + "/UploadData/";
+ 					}
+ 				}
+ 				return _uploadPath;
+@@ -126,6 +127,7 @@ namespace MAI2System
+ 
+ 		public static void CreateFolder()
+ 		{
++			#if !UNITY_WEBGL || UNITY_EDITOR
+ 			string photoPath = PhotoPath;
+ 			if (!Directory.Exists(photoPath))
+ 			{
+@@ -144,10 +146,12 @@ namespace MAI2System
+ 			}
+ 			DeleteOldErrorFiles(ErrorLogPath, ".log", 5);
+ 			DeleteOldErrorFiles(ErrorLogPath, ".png", 5);
++#endif
+ 		}
+ 
+ 		public static bool DeleteOldErrorFiles(string filepath, string extendStr, int num)
+ 		{
++			#if !UNITY_WEBGL || UNITY_EDITOR
+ 			List<string> errorFiles = GetErrorFiles(filepath, extendStr);
+ 			int count = errorFiles.Count;
+ 			count -= num;
+@@ -166,6 +170,8 @@ namespace MAI2System
+ 				}
+ 				count--;
+ 			}
++
++#endif
+ 			return true;
+ 		}
+ 
+diff --git a/Assets/Scripts/Assembly-CSharp/Mai2/Log.cs b/Assets/Scripts/Assembly-CSharp/Mai2/Log.cs
+index 254d4446..9c887220 100644
+--- a/Assets/Scripts/Assembly-CSharp/Mai2/Log.cs
++++ b/Assets/Scripts/Assembly-CSharp/Mai2/Log.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System.Collections;
+ using System.Diagnostics;
+ using System.IO;
+@@ -67,7 +68,7 @@ namespace MAI2
+ 			Texture2D texture2D = new Texture2D(Screen.width, Screen.height, TextureFormat.RGB24, false);
+ 			texture2D.ReadPixels(new Rect(0f, 0f, Screen.width, Screen.height), 0, 0);
+ 			texture2D.Apply();
+-			string path = Application.dataPath + "/../" + finename;
++			string path = CrossPlatformPaths.WritableRoot + "/" + finename;
+ 			byte[] bytes = texture2D.EncodeToPNG();
+ 			try
+ 			{
+diff --git a/Assets/Scripts/Assembly-CSharp/Main/GameMain.cs b/Assets/Scripts/Assembly-CSharp/Main/GameMain.cs
+index e0a41097..b8dbc852 100644
+--- a/Assets/Scripts/Assembly-CSharp/Main/GameMain.cs
++++ b/Assets/Scripts/Assembly-CSharp/Main/GameMain.cs
+@@ -230,6 +230,10 @@ namespace Main
+ 
+ 		public void ExceptionHandler(Exception e)
+ 		{
++			UnityEngine.Debug.LogException(e);
++#if UNITY_WEBGL && !UNITY_EDITOR
++			GameManager.IsException = true;
++#else
+ 			StringBuilder stringBuilder = new StringBuilder();
+ 			foreach (string errorMessage in _errorMessageList)
+ 			{
+@@ -271,6 +275,7 @@ namespace Main
+ 				_container.monoBehaviour.StartCoroutine(Log.takeCrashScreenShot(finename));
+ 				_createError = true;
+ 			}
++#endif
+ 		}
+ 
+ 		public void DebugAddProcess(ProcessBase prevProcess, System.Type t)
+diff --git a/Assets/Scripts/Assembly-CSharp/Main/GameMainObject.cs b/Assets/Scripts/Assembly-CSharp/Main/GameMainObject.cs
+index 8d900f64..bcc4eb11 100644
+--- a/Assets/Scripts/Assembly-CSharp/Main/GameMainObject.cs
++++ b/Assets/Scripts/Assembly-CSharp/Main/GameMainObject.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System.Collections;
+ using System.IO;
+ using System.Runtime.InteropServices;
+@@ -9,7 +10,6 @@ using Manager.Party.Party;
+ using Net;
+ using PartyLink;
+ using UnityEngine;
+-using UnityEngine.Analytics;
+ 
+ namespace Main
+ {
+@@ -48,20 +48,28 @@ namespace Main
+ 
+ 		private bool _isinitialize;
+ 
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_NATIVE_PRELOAD
+ 		[DllImport("PreLoad")]
+ 		private static extern void datasec_preload();
++#endif
+ 
+ 		private void Awake()
+ 		{
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_NATIVE_PRELOAD
+ 			datasec_preload();
+-			UnityEngine.Debug.unityLogger.logEnabled = false;
++#endif
++#if !UNITY_EDITOR && !DEVELOPMENT_BUILD
++			UnityEngine.Debug.unityLogger.logEnabled = Maimai.CrossPlatform.Content.MediaTrace.LogStages;
++#endif
+ 			Singleton<SystemConfig>.Instance.initialize();
+ 			InitializeCriGameObject();
+ 			SingletonStateMachine<AmManager, AmManager.EState>.Instance.Initialize();
+ 			Time.fixedDeltaTime = 1f / 60f;
+ 			QualitySettings.maxQueuedFrames = 0;
+-			Analytics.enabled = false;
+-			Analytics.deviceStatsEnabled = false;
++#if ENABLE_CLOUD_SERVICES_ANALYTICS
++			UnityEngine.Analytics.Analytics.enabled = false;
++			UnityEngine.Analytics.Analytics.deviceStatsEnabled = false;
++#endif
+ 			Camera.main.backgroundColor = Color.black;
+ 			if (!Singleton<SystemConfig>.Instance.config.IsDummyTouchPanel)
+ 			{
+@@ -103,7 +111,7 @@ namespace Main
+ 
+ 		private void Update()
+ 		{
+-			if (!_isinitialize && Core.IsReady)
++			if (!_isinitialize && Core.IsReady && Maimai.CrossPlatform.Content.ContentBootstrap.Ready)
+ 			{
+ 				main.LateInitialize(this, leftMonitor, rightMonitor);
+ 				_isinitialize = true;
+@@ -132,6 +140,7 @@ namespace Main
+ 			}
+ 			if (!isQuit)
+ 			{
++				Maimai.CrossPlatform.Controls.CabinetInput.Poll();
+ 				Core.Execute();
+ 			}
+ 			GameManager.UpdateGameTimer();
+@@ -215,7 +224,7 @@ namespace Main
+ 				yield return null;
+ 			}
+ 			yield return new WaitForEndOfFrame();
+-			string text = Application.dataPath + "/../ScreenShot/";
++			string text = CrossPlatformPaths.WritableRoot + "/ScreenShot/";
+ 			string filename = text + finename;
+ 			if (!Directory.Exists(text))
+ 			{
+@@ -231,7 +240,7 @@ namespace Main
+ 				yield return null;
+ 			}
+ 			yield return new WaitForEndOfFrame();
+-			string text = Application.dataPath + "/../ScreenShot/";
++			string text = CrossPlatformPaths.WritableRoot + "/ScreenShot/";
+ 			string path = text + finename;
+ 			RenderTexture temporary = RenderTexture.GetTemporary(2160, 1920, 24);
+ 			Camera.main.targetTexture = temporary;
+@@ -323,8 +332,10 @@ namespace Main
+ 			GameObject gameObject = new GameObject("CRIWARE");
+ 			Object.DontDestroyOnLoad(gameObject);
+ 			_criParent = gameObject.transform;
++#if MAIMAI_USE_CRIWARE
+ 			WasapiExclusive.Intialize();
+ 			Object.Instantiate(_prefabCriWareLibraryInitializer, _criParent);
++#endif
+ 		}
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/CameraManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/CameraManager.cs
+index b41101d2..53b1edea 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/CameraManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/CameraManager.cs
+@@ -258,6 +258,12 @@ namespace Manager
+ 
+ 		private IEnumerator CameraInitialize()
+ 		{
++			var config = Singleton<SystemConfig>.Instance.config;
++			if (config.IsDummyQrCamera && config.IsDummyPhotoCamera)
++			{
++				IsReady = true;
++				yield break;
++			}
+ 			Message = "カメラを探しています";
+ 			if (WebCamTexture.devices.Length == 0)
+ 			{
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/CriAtomUserExtension.cs b/Assets/Scripts/Assembly-CSharp/Manager/CriAtomUserExtension.cs
+index ee776305..497e2893 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/CriAtomUserExtension.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/CriAtomUserExtension.cs
+@@ -59,18 +59,25 @@ namespace Manager
+ 
+ 		public static void SetAudioClientShareMode(AudioClientShareMode mode)
+ 		{
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_CRIWARE
+ 			criAtom_SetAudioClientShareMode_WASAPI(mode);
++#endif
+ 		}
+ 
+ 		public static void SetAudioClientFormat(ref WaveFormatExtensible format)
+ 		{
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_CRIWARE
+ 			criAtom_SetAudioClientFormat_WASAPI(ref format);
++#endif
+ 		}
+ 
+ 		public static void SetAudioBufferTime(ulong ref_time)
+ 		{
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_CRIWARE
+ 			criAtom_SetAudioClientBufferDuration_WASAPI(ref_time);
++#endif
+ 		}
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_CRIWARE
+ 
+ 		[DllImport("cri_ware_unity")]
+ 		private static extern void criAtom_SetAudioClientShareMode_WASAPI(AudioClientShareMode mode);
+@@ -80,5 +87,6 @@ namespace Manager
+ 
+ 		[DllImport("cri_ware_unity")]
+ 		private static extern void criAtom_SetAudioClientBufferDuration_WASAPI(ulong ref_time);
++#endif
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/DLMusicScoreManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/DLMusicScoreManager.cs
+index 7e2137a7..c78b0af0 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/DLMusicScoreManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/DLMusicScoreManager.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Content;
+ using System.Collections.Generic;
+ using System.IO;
+ using System.Text.RegularExpressions;
+@@ -28,7 +29,8 @@ namespace Manager
+ 		public bool ExistsMusicScore(string filePath, int playerID, out string musicScore)
+ 		{
+ 			musicScore = "";
+-			if (File.Exists(filePath))
++			if (GameContent.Remote && ContentProviderRegistry.Current.TryReadTextImmediate(Path.GetFileName(filePath), out musicScore)) return true;
++			if (!GameContent.Remote && GameContent.Exists(filePath))
+ 			{
+ 				return true;
+ 			}
+@@ -55,7 +57,7 @@ namespace Manager
+ 			{
+ 				text = ((playerID == GameManager.TargetID.Left) ? text.Replace(".ma2", "_L.ma2") : text.Replace(".ma2", "_R.ma2"));
+ 			}
+-			if (File.Exists(text))
++			if (GameContent.Exists(text))
+ 			{
+ 				return true;
+ 			}
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/DataManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/DataManager.cs
+index 0c134ec6..1c57d940 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/DataManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/DataManager.cs
+@@ -1,11 +1,11 @@
++using Maimai.CrossPlatform.Content;
++using Maimai.CrossPlatform.Core;
+ using System;
+ using System.Collections.Generic;
+ using System.Collections.ObjectModel;
+ using System.IO;
+ using System.Linq;
+ using System.Threading;
+-using System.Xml;
+-using System.Xml.Serialization;
+ using AMDaemon;
+ using MAI2.Util;
+ using MAI2System;
+@@ -29,9 +29,9 @@ namespace Manager
+ 
+ 		private Manager.MaiStudio.Config _config = new Manager.MaiStudio.Config();
+ 
+-		private List<Thread> _threads;
++		private List<Action> _loadTasks;
+ 
+-		private int _threaEndCount;
++		private int _completedTasks;
+ 
+ 		private int _errorCount;
+ 
+@@ -167,7 +167,7 @@ namespace Manager
+ 
+ 		public void SetDirs(string dataPath, string optionPath)
+ 		{
+-			_defaultPath = dataPath;
++			_defaultPath = GameContent.Remote ? "" : dataPath;
+ 			_optionPath = optionPath;
+ 		}
+ 
+@@ -223,35 +223,45 @@ namespace Manager
+ 
+ 		public void Load()
+ 		{
+-			if (_threads != null)
++			if (_loadTasks != null)
+ 			{
+ 				return;
+ 			}
+ 			_errorCount = 0;
+-			_threaEndCount = 0;
++			_completedTasks = 0;
+ 			if (!GetDirs(_defaultPath, _optionPath, ref _targetDirs))
+ 			{
+ 				return;
+ 			}
+-			try
+-			{
+-				_threads = new List<Thread>();
+-				AddLoadTask();
+-				foreach (Thread thread in _threads)
+-				{
+-					thread.Start();
+-				}
+-			}
+-			catch
++			_loadTasks = new List<Action>();
++			AddLoadTask();
++			CoroutineHandler.StartStaticCoroutine(RunLoadTasks(_loadTasks));
++		}
++
++		private System.Collections.IEnumerator RunLoadTasks(List<Action> tasks)
++		{
++			var elapsed = MediaTrace.LogStages ? System.Diagnostics.Stopwatch.StartNew() : null;
++			if (MediaTrace.LogStages)
++				UnityEngine.Debug.Log($"DataManager loading {_defaultPath}");
++#if UNITY_WEBGL && !UNITY_EDITOR
++			yield return GameContent.PrepareWebTables();
++#endif
++			foreach (Action load in tasks)
+ 			{
+-				Interlocked.Increment(ref _errorCount);
++				yield return null;
++				if (tasks != _loadTasks) yield break;
++				try { load(); }
++				catch (Exception e) { _errorCount++; UnityEngine.Debug.LogException(e); }
++				_completedTasks++;
+ 			}
++			if (MediaTrace.LogStages)
++				UnityEngine.Debug.Log($"DataManager loaded {_completedTasks}/{tasks.Count} tasks, {GetMusics().Count} songs, {_errorCount} errors in {elapsed.ElapsedMilliseconds} ms");
+ 		}
+ 
+ 		public bool IsLoaded()
+ 		{
+ 			bool result = false;
+-			if (_threads != null && _threaEndCount >= _threads.Count)
++			if (_loadTasks != null && _completedTasks >= _loadTasks.Count)
+ 			{
+ 				result = true;
+ 			}
+@@ -260,9 +270,9 @@ namespace Manager
+ 
+ 		public float GetLoadedTaskPer()
+ 		{
+-			if (_threads != null)
++			if (_loadTasks != null && _loadTasks.Count != 0)
+ 			{
+-				return (float)_threaEndCount / (float)_threads.Count;
++				return (float)_completedTasks / (float)_loadTasks.Count;
+ 			}
+ 			return 1f;
+ 		}
+@@ -290,7 +300,7 @@ namespace Manager
+ 				foreach (string target in targets)
+ 				{
+ 					string text = item + "/" + target;
+-					if (File.Exists(text))
++					if (GameContent.Exists(text))
+ 					{
+ 						filePaths.Add(text);
+ 					}
+@@ -302,6 +312,7 @@ namespace Manager
+ 		{
+ 			bool flag = false;
+ 			dirs.Clear();
++			if (GameContent.Remote) { dirs.Add(""); return true; }
+ 			try
+ 			{
+ 				if (Directory.Exists(streamingAssetsDir))
+@@ -378,11 +389,7 @@ namespace Manager
+ 				foreach (string dir in dirs)
+ 				{
+ 					string path = dir + "/" + subDir + "/";
+-					if (!Directory.Exists(path))
+-					{
+-						continue;
+-					}
+-					string[] files = Directory.GetFiles(path, fileName, SearchOption.TopDirectoryOnly);
++					string[] files = GameContent.Files(path, fileName, SearchOption.TopDirectoryOnly);
+ 					for (int i = 0; i < files.Length; i++)
+ 					{
+ 						Manager.MaiStudio.Serialize.SerializeSortData dsr;
+@@ -417,11 +424,7 @@ namespace Manager
+ 				foreach (string dir in dirs)
+ 				{
+ 					string path = dir + "/" + subDir + "/";
+-					if (!Directory.Exists(path))
+-					{
+-						continue;
+-					}
+-					string[] files = Directory.GetFiles(path, fileName, SearchOption.AllDirectories);
++					string[] files = GameContent.Files(path, fileName, SearchOption.AllDirectories);
+ 					foreach (string text in files)
+ 					{
+ 						T dsr;
+@@ -489,16 +492,7 @@ namespace Manager
+ 			bool flag = false;
+ 			try
+ 			{
+-				XmlDocument xmlDocument = new XmlDocument();
+-				xmlDocument.PreserveWhitespace = true;
+-				xmlDocument.Load(filePath);
+-				if (xmlDocument.DocumentElement == null)
+-				{
+-					throw new Exception("doc.DocumentElement == null");
+-				}
+-				XmlNodeReader xmlReader = new XmlNodeReader(xmlDocument.DocumentElement);
+-				XmlSerializer xmlSerializer = new XmlSerializer(typeof(T));
+-				dsr = (T)xmlSerializer.Deserialize(xmlReader);
++				dsr = GameContent.ReadTable<T>(filePath);
+ 				return true;
+ 			}
+ 			catch (Exception)
+@@ -513,61 +507,48 @@ namespace Manager
+ 			return new Safe.ReadonlySortedDictionary<int, T>(new SortedDictionary<int, T>());
+ 		}
+ 
+-		public void Terminate()
+-		{
+-			if (_threads == null)
+-			{
+-				return;
+-			}
+-			foreach (Thread thread in _threads)
+-			{
+-				if (thread.IsAlive)
+-				{
+-					thread.Abort();
+-				}
+-			}
+-		}
++		public void Terminate() => _loadTasks = null;
+ 
+ 		public void NoteCreateLoad(int musicID, int difficultyID)
+ 		{
+-			GameManager.StreamingAssetsPath = Application.streamingAssetsPath;
+-			GetDirs(Application.streamingAssetsPath, AppImage.OptionMountRootPath, ref _targetDirs);
++			GameManager.StreamingAssetsPath = CrossPlatformPaths.DataRoot;
++			GetDirs(CrossPlatformPaths.DataRoot, AppImage.OptionMountRootPath, ref _targetDirs);
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadMusicGenre(dirs, ref _musicGenres);
+ 			LoadMusicSingle(dirs, ref _musics, musicID);
+ 			LoadUdemae(dirs, ref _udemaes);
+ 			LoadMusicClearRank(dirs, ref _musicClearRanks);
+-			_threads = new List<Thread>();
++			_loadTasks = new List<Action>();
+ 		}
+ 
+ 		public void LoadMovieCheckData()
+ 		{
+-			GameManager.StreamingAssetsPath = Application.streamingAssetsPath;
+-			GetDirs(Application.streamingAssetsPath, AppImage.OptionMountRootPath, ref _targetDirs);
++			GameManager.StreamingAssetsPath = CrossPlatformPaths.DataRoot;
++			GetDirs(CrossPlatformPaths.DataRoot, AppImage.OptionMountRootPath, ref _targetDirs);
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadMusicGenre(dirs, ref _musicGenres);
+ 			LoadMusicSingle(dirs, ref _musics);
+-			_threads = new List<Thread>();
++			_loadTasks = new List<Action>();
+ 		}
+ 
+ 		private void AddLoadTask()
+ 		{
+-			_threads.Add(new Thread(LoadMusic));
+-			_threads.Add(new Thread(LoadMusicBase));
+-			_threads.Add(new Thread(LoadTaskChara));
+-			_threads.Add(new Thread(LoadTaskMap));
+-			_threads.Add(new Thread(LoadItem));
+-			_threads.Add(new Thread(LoadItemIcon));
+-			_threads.Add(new Thread(LoadItemPlate));
+-			_threads.Add(new Thread(LoadItemFrame));
+-			_threads.Add(new Thread(LoadItemTicket));
+-			_threads.Add(new Thread(LoadItemTitle));
+-			_threads.Add(new Thread(LoadEtc));
+-			_threads.Add(new Thread(LoadPass));
+-			_threads.Add(new Thread(LoadItemMission));
+-			_threads.Add(new Thread(LoadShopItem));
+-			_threads.Add(new Thread(LoadCircle));
+-			_threads.Add(new Thread(LoadFesta));
++			_loadTasks.Add(LoadMusic);
++			_loadTasks.Add(LoadMusicBase);
++			_loadTasks.Add(LoadTaskChara);
++			_loadTasks.Add(LoadTaskMap);
++			_loadTasks.Add(LoadItem);
++			_loadTasks.Add(LoadItemIcon);
++			_loadTasks.Add(LoadItemPlate);
++			_loadTasks.Add(LoadItemFrame);
++			_loadTasks.Add(LoadItemTicket);
++			_loadTasks.Add(LoadItemTitle);
++			_loadTasks.Add(LoadEtc);
++			_loadTasks.Add(LoadPass);
++			_loadTasks.Add(LoadItemMission);
++			_loadTasks.Add(LoadShopItem);
++			_loadTasks.Add(LoadCircle);
++			_loadTasks.Add(LoadFesta);
+ 		}
+ 
+ 		private void LoadTaskChara()
+@@ -576,7 +557,6 @@ namespace Manager
+ 			LoadCharaGenre(dirs, ref _charaGenres);
+ 			LoadChara(dirs, ref _charas);
+ 			LoadCharaAwake(dirs, ref _charaAwakes);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadTaskMap()
+@@ -590,7 +570,6 @@ namespace Manager
+ 			LoadMapSilouettes(dirs, ref _mapSilhouettes);
+ 			LoadMapTitles(dirs, ref _mapTitles);
+ 			LoadMapChallenges(dirs, ref _challenges);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadMusic()
+@@ -608,14 +587,12 @@ namespace Manager
+ 			LoadCourse(dirs, ref _courses);
+ 			LoadCourseMode(dirs, ref _courseModes);
+ 			LoadConditionUnlockMusic(dirs, ref _conditionUnlockMusics);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadMusicBase()
+ 		{
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadMusic(dirs, ref _musics);
+-			Interlocked.Increment(ref _threaEndCount);
+ 			foreach (KeyValuePair<int, Manager.MaiStudio.MusicData> music in _musics)
+ 			{
+ 				Manager.MaiStudio.MusicData value = music.Value;
+@@ -656,14 +633,14 @@ namespace Manager
+ 					ScoreType scoreType = ScoreType.Solo;
+ 					if (flag)
+ 					{
+-						if (!File.Exists(path.Replace(".ma2", "_L.ma2")))
++						if (!GameContent.Exists(path.Replace(".ma2", "_L.ma2")))
+ 						{
+ 							scoreType = ScoreType.L;
+ 							MusicScore musicScore = new MusicScore();
+ 							musicScore.Initialize(music.Value.GetID(), i, scoreType, music.Value.eventName.id, "");
+ 							Singleton<DLMusicScoreManager>.Instance.SetMusicScore(musicScore);
+ 						}
+-						if (!File.Exists(path.Replace(".ma2", "_R.ma2")))
++						if (!GameContent.Exists(path.Replace(".ma2", "_R.ma2")))
+ 						{
+ 							scoreType = ScoreType.R;
+ 							MusicScore musicScore2 = new MusicScore();
+@@ -671,7 +648,7 @@ namespace Manager
+ 							Singleton<DLMusicScoreManager>.Instance.SetMusicScore(musicScore2);
+ 						}
+ 					}
+-					else if (!File.Exists(path))
++					else if (!GameContent.Exists(path))
+ 					{
+ 						scoreType = ScoreType.Solo;
+ 						MusicScore musicScore3 = new MusicScore();
+@@ -697,7 +674,6 @@ namespace Manager
+ 			LoadHoliday(dirs, ref _weekdayBonuses);
+ 			LoadPartnerCloseness(dirs, ref _partnerCloseness);
+ 			LoadHiddenItems(dirs, ref _hiddenItems);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadPass()
+@@ -707,7 +683,6 @@ namespace Manager
+ 			LoadPassChara(dirs, ref _passCharas);
+ 			LoadPassCharaGroup(dirs, ref _passCharaGroups);
+ 			LoadPassType(dirs, ref _passTypes);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadItem()
+@@ -717,42 +692,36 @@ namespace Manager
+ 			LoadCollectionType(dirs, ref _collectionTypes);
+ 			LoadItemMusic(dirs, ref _itemMusics);
+ 			LoadPartner(dirs, ref _partners);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadItemIcon()
+ 		{
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadIcon(dirs, ref _icons);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadItemPlate()
+ 		{
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadPlate(dirs, ref _plates);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadItemFrame()
+ 		{
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadFrame(dirs, ref _frames);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadItemTicket()
+ 		{
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadTicket(dirs, ref _tickets);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadItemTitle()
+ 		{
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadTitle(dirs, ref _titles);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadItemMission()
+@@ -760,7 +729,6 @@ namespace Manager
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadMission(dirs, ref _missions);
+ 			LoadMissionMusicCondition(dirs, ref _missionMusicConditions);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadShopItem()
+@@ -768,7 +736,6 @@ namespace Manager
+ 			ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 			LoadShopCategory(dirs, ref _shopItemCategories);
+ 			LoadShopItem(dirs, ref _shopItems);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadCircle()
+@@ -777,7 +744,6 @@ namespace Manager
+ 			LoadCirclePointEvent(dirs, ref _circlePointEvents);
+ 			LoadCirclePointReward(dirs, ref _circlePointRewards);
+ 			LoadCircleBonus(dirs, ref _circleBonuses);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		private void LoadFesta()
+@@ -786,7 +752,6 @@ namespace Manager
+ 			LoadFesta(dirs, ref _festas);
+ 			LoadFestaSide(dirs, ref _festaSides);
+ 			LoadFestaRankingReward(dirs, ref _festaRankingRewards);
+-			Interlocked.Increment(ref _threaEndCount);
+ 		}
+ 
+ 		public Manager.MaiStudio.CharaData GetChara(int id)
+@@ -2142,7 +2107,7 @@ namespace Manager
+ 			SortedDictionary<int, Manager.MaiStudio.InformationData> sortedDictionary = new SortedDictionary<int, Manager.MaiStudio.InformationData>();
+ 			foreach (KeyValuePair<int, Manager.MaiStudio.Serialize.InformationData> item in outSerializes)
+ 			{
+-				item.Value.disable = !File.Exists(item.Value.fileName.path);
++				item.Value.disable = !GameContent.Exists(item.Value.fileName.path);
+ 				sortedDictionary[item.Key] = (Manager.MaiStudio.InformationData)item.Value;
+ 			}
+ 			infomations = new Safe.ReadonlySortedDictionary<int, Manager.MaiStudio.InformationData>(sortedDictionary);
+@@ -2460,11 +2425,7 @@ namespace Manager
+ 				foreach (string dir in dirs)
+ 				{
+ 					string path = dir + "/" + subDir + "/";
+-					if (!Directory.Exists(path))
+-					{
+-						continue;
+-					}
+-					string[] files = Directory.GetFiles(path, fileName, SearchOption.AllDirectories);
++					string[] files = GameContent.Files(path, fileName, SearchOption.AllDirectories);
+ 					foreach (string text in files)
+ 					{
+ 						T dsr;
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/InputManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/InputManager.cs
+index 26689d69..548f390a 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/InputManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/InputManager.cs
+@@ -783,7 +783,7 @@ namespace Manager
+ 			{
+ 				if (Singleton<SystemConfig>.Instance.config.IsDummyTouchPanel)
+ 				{
+-					TpNow[i] |= MouseTouchPanel[i].GetPushFlag;
++					TpNow[i] |= Maimai.CrossPlatform.Controls.CabinetInput.ReadPanel(MouseTouchPanel[i]) | MouseTouchPanel[i].GetPushFlag;
+ 					TpLog.Execute(i, TpNow[i]);
+ 					SetNewTouchPanel((uint)i, 0uL, TpCounterNow[i] + 1);
+ 				}
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/MovieController.cs b/Assets/Scripts/Assembly-CSharp/Manager/MovieController.cs
+index ed6fe94b..12946738 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/MovieController.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/MovieController.cs
+@@ -1,241 +1,41 @@
+-using System.Collections.Generic;
+ using System.IO;
+-using CriMana;
+ using MAI2.Util;
++using Maimai.CrossPlatform.Core;
++using Maimai.CrossPlatform.Video;
+ using UnityEngine;
+ 
+ namespace Manager
+ {
+ 	public class MovieController : MonoBehaviour
+ 	{
+-		private List<MovieMaterialMai2> _moviePlayers = new List<MovieMaterialMai2>();
++		private IMovieBackend backend;
+ 
+-		[SerializeField]
+-		private Material MovieMaterial;
+-
+-		private bool _runFlag;
+-
+-		private const double MovieFps = 33.333333333333336;
+-
+-		private double _movieFps = 33.333333333333336;
+-
+-		private void Awake()
+-		{
+-		}
+-
+-		public void OnDestroy()
+-		{
+-			_moviePlayers.Clear();
+-			_moviePlayers = null;
+-			MovieMaterial = null;
+-		}
+-
+-		public void CreateMoviePlayer(int maxNum)
+-		{
+-			foreach (MovieMaterialMai2 moviePlayer in _moviePlayers)
+-			{
+-				moviePlayer.player.Stop();
+-			}
+-			_moviePlayers.Clear();
+-			for (int i = 0; i < maxNum; i++)
+-			{
+-				_moviePlayers.Add(base.gameObject.AddComponent<MovieMaterialMai2>());
+-				Material material = new Material(MovieMaterial);
+-				_moviePlayers[i].material = material;
+-				_moviePlayers[i].loop = false;
+-			}
+-		}
+-
+-		public void SetMusicMovie(int moviePlayerIndex, int movieId)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				_moviePlayers[moviePlayerIndex].player.SetFile(null, CreateMusicMoviePath(movieId));
+-				_moviePlayers[moviePlayerIndex].player.SetAudioTrack(Player.AudioTrack.Off);
+-				_moviePlayers[moviePlayerIndex].player.SetVolume(0f);
+-				_moviePlayers[moviePlayerIndex].player.PrepareForRendering();
+-			}
+-		}
+-
+-		public void SetMovieFile(int moviePlayerIndex, string movieName)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				_moviePlayers[moviePlayerIndex].player.SetFile(null, CreateMoviePath(movieName));
+-				_moviePlayers[moviePlayerIndex].player.SetAudioTrack(Player.AudioTrack.Off);
+-				_moviePlayers[moviePlayerIndex].player.SetVolume(0f);
+-				_moviePlayers[moviePlayerIndex].player.PrepareForRendering();
+-			}
+-		}
+-
+-		public void SetSpecialMovieFile(int moviePlayerIndex, string movieName)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				_moviePlayers[moviePlayerIndex].player.SetFile(null, CreateMoviePath(movieName));
+-				_moviePlayers[moviePlayerIndex].player.SetAudioTrack(Player.AudioTrack.Auto);
+-				_moviePlayers[moviePlayerIndex].player.SetVolume(1f);
+-				_moviePlayers[moviePlayerIndex].player.PrepareForRendering();
+-			}
+-		}
+-
+-		public bool SetCommercialMovieFile(int moviePlayerIndex, string movieName)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return false;
+-			}
+-			if (File.Exists(movieName) && _moviePlayers[moviePlayerIndex].player.SetFile(null, movieName))
+-			{
+-				_moviePlayers[moviePlayerIndex].player.SetAudioTrack(Player.AudioTrack.Off);
+-				_moviePlayers[moviePlayerIndex].player.SetVolume(0f);
+-				_moviePlayers[moviePlayerIndex].player.PrepareForRendering();
+-				return true;
+-			}
+-			return false;
+-		}
+-
+-		public bool IsMoviePrepare(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return false;
+-			}
+-			return _moviePlayers[moviePlayerIndex].player.status == Player.Status.ReadyForRendering;
+-		}
+-
+-		public bool IsMoviePlaying(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return false;
+-			}
+-			return _moviePlayers[moviePlayerIndex].player.status == Player.Status.Playing;
+-		}
+-
+-		public uint GetMovieHeight(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return 0u;
+-			}
+-			return _moviePlayers[moviePlayerIndex].player.movieInfo.dispHeight;
+-		}
+-
+-		public uint GetMovieWidth(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return 0u;
+-			}
+-			return _moviePlayers[moviePlayerIndex].player.movieInfo.dispWidth;
+-		}
+-
+-		public void Play(int moviePlayerIndex, int frame = 2)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				FrameInfo frameInfo = _moviePlayers[moviePlayerIndex].player.frameInfo;
+-				double num = 30.0;
+-				if (frameInfo != null)
+-				{
+-					num = (double)frameInfo.tunit / 1000.0;
+-				}
+-				_movieFps = 1000.0 / num;
+-				_runFlag = false;
+-				_moviePlayers[moviePlayerIndex].player.SetSeekPosition(frame);
+-				_moviePlayers[moviePlayerIndex].player.Start();
+-				_moviePlayers[moviePlayerIndex].ForceUpdate();
+-			}
+-		}
+-
+-		public void Pause(int moviePlayerIndex, bool pauseFlag)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				_runFlag = pauseFlag;
+-				_moviePlayers[moviePlayerIndex].player.Pause(_runFlag);
+-			}
+-		}
+-
+-		public ulong GetTime(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return 0uL;
+-			}
+-			FrameInfo frameInfo = _moviePlayers[moviePlayerIndex].player.frameInfo;
+-			if (frameInfo == null)
+-			{
+-				return 0uL;
+-			}
+-			return frameInfo.time * 1000 / frameInfo.tunit;
+-		}
+-
+-		public void SetSeekFrame(int moviePlayerIndex, double msec)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				int seekPosition = (int)(msec / _movieFps);
+-				_moviePlayers[moviePlayerIndex].player.Stop();
+-				while (_moviePlayers[moviePlayerIndex].player.status != Player.Status.Stop)
+-				{
+-					_moviePlayers[moviePlayerIndex].player.Update();
+-				}
+-				_moviePlayers[moviePlayerIndex].player.SetSeekPosition(seekPosition);
+-				_moviePlayers[moviePlayerIndex].player.Pause(true);
+-				_moviePlayers[moviePlayerIndex].player.Start();
+-			}
+-		}
+-
+-		public void Stop(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				_runFlag = false;
+-				_moviePlayers[moviePlayerIndex].player.Stop();
+-			}
+-		}
+-
+-		public bool IsEnd(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return false;
+-			}
+-			return _moviePlayers[moviePlayerIndex].player.status == Player.Status.PlayEnd;
+-		}
+-
+-		private string CreateMusicMoviePath(int musicId)
+-		{
+-			return CreateMoviePath(string.Format("{0:000000}", musicId));
+-		}
++		private void Awake() => backend = MovieBackendRegistry.Create();
++		public void OnDestroy() => backend?.Dispose();
+ 
+ 		private string CreateMoviePath(string movieName)
+ 		{
+-			string text = string.Format(Singleton<OptionDataManager>.Instance.GetMovieDataPath(movieName) + ".dat");
+-			if (!File.Exists(text))
+-			{
+-				text = Application.streamingAssetsPath + "/A000/MovieData/dummy.dat";
+-			}
+-			return text;
+-		}
+-
+-		public void SetLoop(int moviePlayerIndex, bool loop)
+-		{
+-			if (moviePlayerIndex < _moviePlayers.Count)
+-			{
+-				_moviePlayers[moviePlayerIndex].loop = loop;
+-			}
+-		}
+-
+-		public Material GetMaterial(int moviePlayerIndex)
+-		{
+-			if (moviePlayerIndex >= _moviePlayers.Count)
+-			{
+-				return null;
+-			}
+-			return _moviePlayers[moviePlayerIndex].material;
+-		}
++			if (Maimai.CrossPlatform.Content.ContentProviderRegistry.Current != null) return movieName;
++			string path = CrossPlatformPaths.ResolveDataPath(Singleton<OptionDataManager>.Instance.GetMovieDataPath(movieName) + ".dat");
++			return File.Exists(path) ? path : CrossPlatformPaths.ResolveDataPath("A000/MovieData/dummy.dat");
++		}
++
++		public void CreateMoviePlayer(int maxNum) => backend.CreateMoviePlayer(maxNum);
++		public void SetMusicMovie(int moviePlayerIndex, int movieId) => backend.SetMusicMovie(moviePlayerIndex, CreateMoviePath(movieId.ToString("D6")));
++		public void SetMovieFile(int moviePlayerIndex, string movieName) => backend.SetMovieFile(moviePlayerIndex, CreateMoviePath(movieName));
++		public void SetSpecialMovieFile(int moviePlayerIndex, string movieName) => backend.SetSpecialMovieFile(moviePlayerIndex, CreateMoviePath(movieName));
++		public bool SetCommercialMovieFile(int moviePlayerIndex, string movieName) => backend.SetCommercialMovieFile(moviePlayerIndex, CrossPlatformPaths.ResolveDataPath(movieName));
++		public bool IsMoviePrepare(int moviePlayerIndex) => backend.IsMoviePrepare(moviePlayerIndex);
++		public bool IsMoviePlaying(int moviePlayerIndex) => backend.IsMoviePlaying(moviePlayerIndex);
++		public uint GetMovieHeight(int moviePlayerIndex) => backend.GetMovieHeight(moviePlayerIndex);
++		public uint GetMovieWidth(int moviePlayerIndex) => backend.GetMovieWidth(moviePlayerIndex);
++		public void Play(int moviePlayerIndex, int frame = 2) => backend.Play(moviePlayerIndex, frame);
++		public void Pause(int moviePlayerIndex, bool pauseFlag) => backend.Pause(moviePlayerIndex, pauseFlag);
++		public ulong GetTime(int moviePlayerIndex) => backend.GetTime(moviePlayerIndex);
++		public void SetSeekFrame(int moviePlayerIndex, double msec) => backend.SetSeekFrame(moviePlayerIndex, msec);
++		public void Stop(int moviePlayerIndex) => backend.Stop(moviePlayerIndex);
++		public bool IsEnd(int moviePlayerIndex) => backend.IsEnd(moviePlayerIndex);
++		public void SetLoop(int moviePlayerIndex, bool loop) => backend.SetLoop(moviePlayerIndex, loop);
++		public Material GetMaterial(int moviePlayerIndex) => backend.GetMaterial(moviePlayerIndex);
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/MovieMaterialMai2.cs b/Assets/Scripts/Assembly-CSharp/Manager/MovieMaterialMai2.cs
+index b4d559ff..639993c9 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/MovieMaterialMai2.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/MovieMaterialMai2.cs
+@@ -1,9 +1,4 @@
+ namespace Manager
+ {
+-	public class MovieMaterialMai2 : CriManaMovieMaterial
+-	{
+-		public void ForceUpdate()
+-		{
+-		}
+-	}
++	public class MovieMaterialMai2 : UnityEngine.MonoBehaviour { }
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/Network.cs b/Assets/Scripts/Assembly-CSharp/Manager/Network.cs
+index 15425f51..a609d1d7 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/Network.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/Network.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System.Net;
+ using System.Net.NetworkInformation;
+ using System.Net.Sockets;
+@@ -84,6 +85,14 @@ namespace Manager
+ 				}
+ 				return;
+ 			}
++			if (!CrossPlatformRuntimeConfig.Current.EnableLanPartySockets)
++			{
++				_address = IPAddress.Loopback;
++				_subnetMask = IPAddress.Parse("255.255.255.0");
++				_broadcastAdress = makeBroadcastAddress(_address, _subnetMask);
++				_state = State.Ready;
++				return;
++			}
+ 			UnicastIPAddressInformation iPAddressInformtion = getIPAddressInformtion();
+ 			if (iPAddressInformtion != null && iPAddressInformtion.Address.AddressFamily == AddressFamily.InterNetwork)
+ 			{
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/NotesManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/NotesManager.cs
+index 6441b49a..fa7a7ffd 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/NotesManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/NotesManager.cs
+@@ -195,7 +195,19 @@ namespace Manager
+ 		public static void UpdateTimer()
+ 		{
+ 			double num = 0.0;
+-			if (_isPlaying && _stopwatch != null)
++			bool audioLocked = false;
++			if (_isPlaying && Maimai.CrossPlatform.Audio.SoundBackendRegistry.Current is Maimai.CrossPlatform.Audio.UnityAudioSoundBackend audio &&
++			    audio.TryGetMusicClockMs(out double musicMs))
++			{
++				num = musicMs;
++				audioLocked = true;
++				if (_stopwatch != null)
++				{
++					double elapsed = (double)_stopwatch.ElapsedTicks / (double)Stopwatch.Frequency * 1000.0;
++					_msecStartGap = (float)(musicMs - elapsed);
++				}
++			}
++			else if (_isPlaying && _stopwatch != null)
+ 			{
+ 				num = (double)_stopwatch.ElapsedTicks / (double)Stopwatch.Frequency * 1000.0;
+ 			}
+@@ -204,7 +216,7 @@ namespace Manager
+ 				_curAbandonedMSec = (float)((double)_abandonedStopWatch.ElapsedTicks / (double)Stopwatch.Frequency * 1000.0);
+ 			}
+ 			_curMSecPre = _curMSec;
+-			_curMSec = (float)num + _msecStartGap;
++			_curMSec = (float)num + (audioLocked ? 0f : _msecStartGap) + (_isPlaying ? Maimai.CrossPlatform.Launcher.LauncherSettings.Active.AudioOffsetMs : 0);
+ 		}
+ 
+ 		public void updateNotes()
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/NotesRecord.cs b/Assets/Scripts/Assembly-CSharp/Manager/NotesRecord.cs
+index 7cb71a14..1d969dc8 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/NotesRecord.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/NotesRecord.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Content;
+ using System.Collections.Generic;
+ using System.IO;
+ 
+@@ -16,6 +17,7 @@ namespace Manager
+ 
+ 		public bool load(string filename)
+ 		{
++			if (GameContent.Remote) return GameContent.ReadChart(filename, this);
+ 			FileInfo fileInfo = new FileInfo(filename);
+ 			try
+ 			{
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/Operation/MaintenanceTimer.cs b/Assets/Scripts/Assembly-CSharp/Manager/Operation/MaintenanceTimer.cs
+index dbd871b2..87516b02 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/Operation/MaintenanceTimer.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/Operation/MaintenanceTimer.cs
+@@ -33,7 +33,7 @@ namespace Manager.Operation
+ 		{
+ 			get
+ 			{
+-				return (_secServerMaintenance + 59) / 60;
++				return (int)(((long)_secServerMaintenance + 59) / 60);
+ 			}
+ 		}
+ 
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/OperationManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/OperationManager.cs
+index ebd77a20..dc7508dd 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/OperationManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/OperationManager.cs
+@@ -168,8 +168,11 @@ namespace Manager
+ 			_dataDownloader.Execute();
+ 			if (!_isUnitTest)
+ 			{
+-				_maintenanceTimer.Execute();
+-				_closingTimer.Execute();
++				if (Maimai.CrossPlatform.Core.CrossPlatformRuntimeConfig.Current.UseCabinetSchedule)
++				{
++					_maintenanceTimer.Execute();
++					_closingTimer.Execute();
++				}
+ 				MonitorTimersState();
+ 			}
+ 			_segaBootTimer.Execute();
+@@ -242,7 +245,7 @@ namespace Manager
+ 			if (Core.IsReady && Auth.IsGood)
+ 			{
+ 				IsAuthGood = true;
+-				_operationData.ServerUri = "https://" + Auth.GameServerUri;
++				_operationData.ServerUri = Auth.GameServerUri.Contains("://") ? Auth.GameServerUri : "https://" + Auth.GameServerUri;
+ 				ShopData.ShopName = Auth.LocationName;
+ 				ShopData.ShopNickName = string.Join("", Auth.LocationNicknames);
+ 				ShopData.RegionCode = Auth.RegionCode;
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/OptionDataManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/OptionDataManager.cs
+index 361cd5c4..13836a13 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/OptionDataManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/OptionDataManager.cs
+@@ -1,3 +1,5 @@
++using Maimai.CrossPlatform.Content;
++using Maimai.CrossPlatform.Core;
+ using System;
+ using System.Collections.Generic;
+ using System.Collections.ObjectModel;
+@@ -25,9 +27,10 @@ namespace Manager
+ 
+ 		public void CheckStreamingAssets()
+ 		{
++			if (GameContent.Remote) return;
+ 			if (!_initialized)
+ 			{
+-				Singleton<DataManager>.Instance.GetDirs(Application.streamingAssetsPath, AppImage.OptionMountRootPath, ref _targetDirs);
++				Singleton<DataManager>.Instance.GetDirs(CrossPlatformPaths.DataRoot, AppImage.OptionMountRootPath, ref _targetDirs);
+ 				ReadOnlyCollection<string> dirs = _targetDirs.AsReadOnly();
+ 				CheckMovie(dirs, ref _movies);
+ 				CheckSound(dirs, ref _sounds);
+@@ -88,6 +91,7 @@ namespace Manager
+ 
+ 		public string GetSoundDataPath(string id)
+ 		{
++			if (Maimai.CrossPlatform.Content.ContentProviderRegistry.Current != null) return id;
+ 			try
+ 			{
+ 				return _sounds[id];
+@@ -165,7 +169,7 @@ namespace Manager
+ 							directoryName += "/";
+ 							string fileNameWithoutExtension = Path.GetFileNameWithoutExtension(obj);
+ 							string extension = Path.GetExtension(obj);
+-							string text = obj;
++							string text = obj.Replace('\\', '/');
+ 							int count = text.IndexOf("AssetBundleImages/", StringComparison.Ordinal) + "AssetBundleImages/".Length;
+ 							text = text.Remove(0, count);
+ 							directoryName = directoryName.Replace("\\", "/");
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/ProcessManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/ProcessManager.cs
+index ca700d88..c4d05b83 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/ProcessManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/ProcessManager.cs
+@@ -282,6 +282,8 @@ namespace Manager
+ 					switch (linkedListNode.Value.State)
+ 					{
+ 					case ProcessState.Start:
++						if (Maimai.CrossPlatform.Content.MediaTrace.LogStages)
++							UnityEngine.Debug.Log($"Starting {linkedListNode.Value.Process.GetType().Name}");
+ 						linkedListNode.Value.Process.OnStart();
+ 						linkedListNode.Value.State = ProcessState.Update;
+ 						linkedListNode.Value.Process.OnUpdate();
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/SlideManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/SlideManager.cs
+index e1719725..d648c1ec 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/SlideManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/SlideManager.cs
+@@ -1,8 +1,9 @@
++using Maimai.CrossPlatform.Content;
+ using System;
+ using System.Collections.Generic;
+ using System.IO;
+ using System.Text.RegularExpressions;
+-using System.Threading;
++using System.Collections;
+ using System.Xml;
+ using MAI2.Util;
+ using UnityEngine;
+@@ -84,7 +85,7 @@ namespace Manager
+ 
+ 		public const float DivSize = 47.112f;
+ 
+-		private Thread _thread;
++		private bool _isLoading;
+ 
+ 		private const float tergetDiffAngle = 10f;
+ 
+@@ -2212,16 +2213,16 @@ namespace Manager
+ 			{
+ 				TouchHitArea[i] = InputManager.MouseTouchPanel[0].GetPosition((InputManager.TouchPanelArea)i);
+ 			}
+-			_thread = new Thread(ThreadRun);
+-			_thread.Start(dir);
++			_isLoading = true;
++			CoroutineHandler.StartStaticCoroutine(LoadSlides(GameContent.Remote ? "Table/slide/" : dir));
+ 		}
+ 
+ 		public bool IsActiveThread()
+ 		{
+-			return _thread.IsAlive;
++			return _isLoading;
+ 		}
+ 
+-		private void ThreadRun(object dir)
++		private IEnumerator LoadSlides(string dir)
+ 		{
+ 			SlidePath path = new SlidePath
+ 			{
+@@ -2260,10 +2261,11 @@ namespace Manager
+ 					}
+ 					else if (loadXML(path, string.Concat(dir, item2)))
+ 					{
++						List<Vector4> samples = new List<Vector4>();
++						GetPoints(path, PathDivideNum, ref samples, slideData.Lerp);
+ 						for (int k = 0; k < 8; k++)
+ 						{
+-							List<Vector4> pathRef = new List<Vector4>();
+-							GetPoints(path, 32768, ref pathRef, slideData.Lerp);
++							var pathRef = new List<Vector4>(samples);
+ 							RotatePoints(ref pathRef, k);
+ 							list2.Add(pathRef);
+ 							if (MaxSlideLane < pathRef.Count)
+@@ -2287,12 +2289,14 @@ namespace Manager
+ 					_slidePathList[num].Add(list4);
+ 				}
+ 				num++;
++				yield return null;
+ 			}
++			_isLoading = false;
+ 		}
+ 
+ 		private bool loadXML(SlidePath path, string dataPath)
+ 		{
+-			if (!File.Exists(dataPath))
++			if (!GameContent.Exists(dataPath))
+ 			{
+ 				return false;
+ 			}
+@@ -2302,7 +2306,7 @@ namespace Manager
+ 			};
+ 			try
+ 			{
+-				xmlDocument.Load(dataPath);
++				GameContent.ReadXml(xmlDocument, dataPath);
+ 				Regex regex = new Regex("([MCLSclsvVhH(points)])((-?\\d+(\\.\\d+)?[,-]?\\d+(\\.\\d+)?),?)+", RegexOptions.Multiline);
+ 				Regex regex2 = new Regex("(-?\\d+(\\.\\d+)?),?(-?\\d+(\\.\\d+)?)", RegexOptions.Multiline);
+ 				Regex regex3 = new Regex("(-?\\d+(\\.\\d+)?),?(-?\\d+(\\.\\d+)?)", RegexOptions.Multiline);
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/SoundCtrl.cs b/Assets/Scripts/Assembly-CSharp/Manager/SoundCtrl.cs
+index 906288c6..a757afb0 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/SoundCtrl.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/SoundCtrl.cs
+@@ -1,6 +1,6 @@
+ using System.Collections.Generic;
+ using MAI2.Util;
+-using UnityEngine;
++using Maimai.CrossPlatform.Audio;
+ 
+ namespace Manager
+ {
+@@ -34,104 +34,6 @@ namespace Manager
+ 			}
+ 		}
+ 
+-		private class AcbObj
+-		{
+-			public CriAtomExAcb Acb;
+-
+-			public void Dispose()
+-			{
+-				if (Acb != null)
+-				{
+-					Acb.Dispose();
+-				}
+-			}
+-		}
+-
+-		private class AisacObj
+-		{
+-			public bool Enable;
+-
+-			public float Value;
+-		}
+-
+-		private class PlayerObj
+-		{
+-			public SoundTarget TargetID;
+-
+-			public CriAtomExPlayer Player;
+-
+-			public float Volume = 1f;
+-
+-			public bool NeedUpdate;
+-
+-			public readonly Dictionary<int, AisacObj> Aisacs = new Dictionary<int, AisacObj>();
+-
+-			public CriAtomExPlayback LastPlayBack;
+-
+-			public void Create(bool enableAudioSyncedTimer)
+-			{
+-				Player = new CriAtomExPlayer(enableAudioSyncedTimer);
+-			}
+-
+-			public bool IsReady()
+-			{
+-				return Player != null;
+-			}
+-
+-			public void Update()
+-			{
+-				if (IsReady() && NeedUpdate)
+-				{
+-					Player.UpdateAll();
+-					NeedUpdate = false;
+-				}
+-			}
+-
+-			public void Dispose()
+-			{
+-				if (IsReady())
+-				{
+-					Player.Dispose();
+-				}
+-			}
+-
+-			public void SetTarget(SoundTarget target)
+-			{
+-				TargetID = target;
+-			}
+-
+-			public void SetAisac(int aisacID, float value)
+-			{
+-				if (IsReady())
+-				{
+-					if (!Aisacs.ContainsKey(aisacID))
+-					{
+-						Aisacs[aisacID] = new AisacObj();
+-					}
+-					Aisacs[aisacID].Enable = true;
+-					Aisacs[aisacID].Value = value;
+-					Player.SetAisacControl((uint)aisacID, value);
+-					NeedUpdate = true;
+-				}
+-			}
+-
+-			public void ClearAisac(int aisacID)
+-			{
+-				if (Aisacs.ContainsKey(aisacID))
+-				{
+-					Aisacs[aisacID].Enable = false;
+-				}
+-			}
+-
+-			public void ClearAisacAll()
+-			{
+-				foreach (KeyValuePair<int, AisacObj> aisac in Aisacs)
+-				{
+-					ClearAisac(aisac.Key);
+-				}
+-			}
+-		}
+-
+ 		public class PlaySetting
+ 		{
+ 			public int PlayerID;
+@@ -157,453 +59,57 @@ namespace Manager
+ 			public const float InvalidVol = -1f;
+ 		}
+ 
+-		private InitParam _initParam;
+-
+-		private Dictionary<int, AcbObj> _acbs = new Dictionary<int, AcbObj>();
+-
+-		private Dictionary<int, PlayerObj> _players = new Dictionary<int, PlayerObj>();
+-
+-		public float _masterVolume = 1f;
+-
+-		private float[] _headPhoneVolume = new float[2];
+-
+-		private CriAtomExOutputAnalyzer _analyzer;
+-
+-		private bool _analyzerAttached;
+-
+-		private const int numCapturedSamples = 120;
+-
+-		private float[] levelData = new float[120];
+-
+-		public void Initialize(InitParam param)
+-		{
+-			_initParam = param.Clone();
+-			CriAtomEx.RegisterAcf(null, _initParam.AcfFilePath);
+-			for (int i = 0; i < param.PlayerNum; i++)
+-			{
+-				PlayerObj playerObj = new PlayerObj();
+-				_players[i] = playerObj;
+-				bool enableAudioSyncedTimer = false;
+-				if (param.UseSyncTimerPlayerIDs != null && param.UseSyncTimerPlayerIDs.ContainsKey(i))
+-				{
+-					enableAudioSyncedTimer = true;
+-				}
+-				playerObj.Create(enableAudioSyncedTimer);
+-				if (i <= 3)
+-				{
+-					playerObj.SetTarget(SoundTarget.All);
+-					playerObj.SetAisac(4, _masterVolume);
+-					playerObj.SetAisac(5, _masterVolume);
+-					playerObj.SetAisac(2, _headPhoneVolume[0]);
+-					playerObj.SetAisac(3, _headPhoneVolume[1]);
+-				}
+-				else if (i == 4)
+-				{
+-					playerObj.SetTarget(SoundTarget.Left);
+-					playerObj.SetAisac(4, 1f);
+-					playerObj.SetAisac(5, 0f);
+-					playerObj.SetAisac(2, _headPhoneVolume[0]);
+-					playerObj.SetAisac(3, 0f);
+-				}
+-				else if (i == 5)
+-				{
+-					playerObj.SetTarget(SoundTarget.Right);
+-					playerObj.SetAisac(4, 0f);
+-					playerObj.SetAisac(5, 1f);
+-					playerObj.SetAisac(2, 0f);
+-					playerObj.SetAisac(3, _headPhoneVolume[1]);
+-				}
+-				else if (i == 6)
+-				{
+-					playerObj.SetTarget(SoundTarget.All);
+-					playerObj.SetAisac(4, _masterVolume);
+-					playerObj.SetAisac(5, _masterVolume);
+-					playerObj.SetAisac(2, _headPhoneVolume[0]);
+-					playerObj.SetAisac(3, _headPhoneVolume[1]);
+-				}
+-				else if (i <= 41)
+-				{
+-					playerObj.SetTarget(SoundTarget.Left);
+-					playerObj.SetAisac(4, _masterVolume);
+-					playerObj.SetAisac(5, 0f);
+-					playerObj.SetAisac(2, _headPhoneVolume[0]);
+-					playerObj.SetAisac(3, 0f);
+-				}
+-				else if (i <= 75)
+-				{
+-					playerObj.SetTarget(SoundTarget.Right);
+-					playerObj.SetAisac(4, 0f);
+-					playerObj.SetAisac(5, _masterVolume);
+-					playerObj.SetAisac(2, 0f);
+-					playerObj.SetAisac(3, _headPhoneVolume[1]);
+-				}
+-			}
+-		}
+-
+-		public void Execute()
+-		{
+-			foreach (KeyValuePair<int, PlayerObj> player in _players)
+-			{
+-				player.Value.Update();
+-			}
+-		}
+-
+-		public void InitalizeAnalyzer()
+-		{
+-			if (_analyzer == null)
+-			{
+-				_analyzer = new CriAtomExOutputAnalyzer(new CriAtomExOutputAnalyzer.Config
+-				{
+-					enableSpectrumAnalyzer = true,
+-					numSpectrumAnalyzerBands = 120
+-				});
+-			}
+-		}
+-
+-		public void DisposeAnalyzer()
+-		{
+-			if (_analyzer != null)
+-			{
+-				_analyzer.Dispose();
+-				_analyzerAttached = false;
+-				_analyzer = null;
+-			}
+-		}
+-
+-		public bool AttachAnalyzerToExPlayer()
+-		{
+-			if (_analyzer == null)
+-			{
+-				return false;
+-			}
+-			_analyzerAttached = _analyzer.AttachExPlayer(_players[2].Player);
+-			return _analyzerAttached;
+-		}
+-
+-		public bool DetachAnalyzerFromExPlayer()
+-		{
+-			if (_analyzer == null)
+-			{
+-				return false;
+-			}
+-			_analyzer.DetachExPlayer();
+-			_analyzerAttached = false;
+-			return _analyzerAttached;
+-		}
+-
+-		public bool AnalyzerAttached()
+-		{
+-			return _analyzerAttached;
+-		}
+-
+-		public void UpdateAnalyzer()
+-		{
+-			if (_analyzer != null && _analyzerAttached)
+-			{
+-				_analyzer.GetSpectrumLevels(ref levelData);
+-			}
+-		}
+-
+-		public float GetLevelData(int index)
+-		{
+-			if (index < 0 || index >= levelData.Length)
+-			{
+-				return 0f;
+-			}
+-			return 20f * Mathf.Log10(levelData[index]);
+-		}
+-
+-		public void Terminate()
+-		{
+-			foreach (KeyValuePair<int, PlayerObj> player in _players)
+-			{
+-				player.Value.Dispose();
+-			}
+-			UnloadCueSheetAll();
+-		}
+-
+-		public bool LoadCueSheet(int id, string filePath)
+-		{
+-			bool result = false;
+-			UnloadCueSheet(id);
+-			CriAtomExAcb criAtomExAcb = CriAtomExAcb.LoadAcbFile(null, filePath + ".acb", filePath + ".awb");
+-			if (criAtomExAcb != null)
+-			{
+-				_acbs[id] = new AcbObj();
+-				_acbs[id].Acb = criAtomExAcb;
+-				result = true;
+-			}
+-			return result;
+-		}
+-
+-		public void UnloadCueSheet(int id)
+-		{
+-			if (_acbs.ContainsKey(id))
+-			{
+-				_acbs[id].Dispose();
+-				_acbs.Remove(id);
+-			}
+-		}
+-
+-		public void UnloadCueSheetAll()
+-		{
+-			foreach (KeyValuePair<int, PlayerObj> player in _players)
+-			{
+-				player.Value.Dispose();
+-			}
+-			_acbs.Clear();
+-		}
+-
+-		private CriAtomExAcb GetCueSheet(int id)
+-		{
+-			CriAtomExAcb result = null;
+-			if (_acbs.ContainsKey(id))
+-			{
+-				result = _acbs[id].Acb;
+-			}
+-			return result;
+-		}
+-
+-		public void Seek(int playerID, long seekMsec)
+-		{
+-			PlayerObj playerObj = _players[playerID];
+-			if (playerObj.IsReady())
+-			{
+-				playerObj.Player.SetStartTime(seekMsec);
+-				playerObj.Player.UpdateAll();
+-			}
+-		}
+-
+-		public void Play(PlaySetting setting)
+-		{
+-			if (!_players.ContainsKey(setting.PlayerID) || !_acbs.ContainsKey(setting.AcbID))
+-			{
+-				return;
+-			}
+-			PlayerObj playerObj = _players[setting.PlayerID];
+-			if (!playerObj.IsReady())
+-			{
+-				return;
+-			}
+-			float num = 0f;
+-			num = ((setting.PlayerID == 3 || setting.PlayerID == 4 || setting.PlayerID == 5) ? setting.Volume : ((setting.Volume == -1f) ? _masterVolume : Adjust0_1(_masterVolume * setting.Volume)));
+-			switch (setting.SpekerTarget)
+-			{
+-			case 0:
+-				playerObj.SetAisac(4, Adjust0_1(num));
+-				break;
+-			case 1:
+-				playerObj.SetAisac(5, Adjust0_1(num));
+-				break;
+-			case 2:
+-				playerObj.SetAisac(4, Adjust0_1(num));
+-				playerObj.SetAisac(5, Adjust0_1(num));
+-				break;
+-			}
+-			playerObj.NeedUpdate = true;
+-			playerObj.Player.ResetParameters();
+-			playerObj.Player.SetCue(_acbs[setting.AcbID].Acb, setting.CueIndex);
+-			playerObj.Player.SetStartTime(setting.StartTime);
+-			foreach (KeyValuePair<int, AisacObj> aisac in playerObj.Aisacs)
+-			{
+-				if (aisac.Value.Enable)
+-				{
+-					playerObj.Player.SetAisacControl((uint)aisac.Key, aisac.Value.Value);
+-				}
+-			}
+-			if (setting.IsFader)
+-			{
+-				playerObj.Player.AttachFader();
+-				playerObj.Player.SetFadeInTime(setting.FadeInTime);
+-				playerObj.Player.SetFadeInTime(setting.FadeOutTime);
+-			}
+-			playerObj.NeedUpdate = false;
+-			if (setting.Prepare)
+-			{
+-				playerObj.Player.Pause();
+-			}
+-			playerObj.LastPlayBack = playerObj.Player.Start();
+-		}
+-
+-		public void Stop(int playerID, bool forceStop = false)
+-		{
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady())
+-				{
+-					playerObj.Player.Stop(forceStop);
+-				}
+-			}
+-		}
+-
+-		public long GetPlayTiming(int playerID)
+-		{
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady())
+-				{
+-					return playerObj.Player.GetTime();
+-				}
+-			}
+-			return -1L;
+-		}
+-
+-		public void StopAll()
+-		{
+-			foreach (KeyValuePair<int, PlayerObj> player in _players)
+-			{
+-				Stop(player.Key, true);
+-			}
+-		}
+-
+-		public void Pause(int playerID, bool onOff)
+-		{
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady())
+-				{
+-					playerObj.Player.Pause(onOff);
+-				}
+-			}
+-		}
+-
+-		public void SetVolume(int playerID, float volume)
+-		{
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady())
+-				{
+-					playerObj.Volume = Adjust0_1(volume);
+-					playerObj.Player.SetVolume(playerObj.Volume);
+-					playerObj.NeedUpdate = true;
+-				}
+-			}
+-		}
+-
+-		public float Adjust0_1(float volume)
+-		{
+-			float num = volume;
+-			if (0f > num)
+-			{
+-				num = 0f;
+-			}
+-			if (num > 1f)
+-			{
+-				num = 1f;
+-			}
+-			return num;
+-		}
+-
+-		public void SetAisac(int playerID, int aisacID, float value)
+-		{
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady())
+-				{
+-					playerObj.SetAisac(aisacID, value);
+-					playerObj.NeedUpdate = true;
+-				}
+-			}
+-		}
+-
+-		public void SetAisacAll(int aisacID, float value)
+-		{
+-			foreach (KeyValuePair<int, PlayerObj> player in _players)
+-			{
+-				if (player.Value.IsReady())
+-				{
+-					player.Value.SetAisac(aisacID, value);
+-					player.Value.NeedUpdate = true;
+-				}
+-			}
+-		}
+-
+-		public void ClearAisac(int playerID, int aisacID)
+-		{
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady())
+-				{
+-					playerObj.ClearAisac(aisacID);
+-				}
+-			}
+-		}
+-
+-		public void ClearAisacAll(int playerID)
+-		{
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady())
+-				{
+-					playerObj.ClearAisacAll();
+-				}
+-			}
+-		}
+-
+-		public void SetMasterVolume(float volume)
+-		{
+-			_masterVolume = volume;
+-		}
+-
+-		public void ResetMasterVolume()
+-		{
+-			_masterVolume = 1f;
+-		}
+-
+-		public bool IsPlaying(int playerID)
+-		{
+-			bool result = false;
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady() && CriAtomExPlayer.Status.Playing == playerObj.Player.GetStatus())
+-				{
+-					result = true;
+-				}
+-			}
+-			return result;
+-		}
+-
+-		public bool IsPlayEnd(int playerID)
+-		{
+-			bool result = false;
+-			if (_players.ContainsKey(playerID))
+-			{
+-				PlayerObj playerObj = _players[playerID];
+-				if (playerObj.IsReady() && CriAtomExPlayer.Status.PlayEnd == playerObj.Player.GetStatus())
+-				{
+-					result = true;
+-				}
+-			}
+-			return result;
+-		}
+-
+-		public void SetHeadPhoneVolume(int targerID, float volume)
+-		{
+-			_headPhoneVolume[targerID] = Adjust0_1(volume);
+-			foreach (KeyValuePair<int, PlayerObj> player in _players)
+-			{
+-				if (player.Value.IsReady() && (player.Value.TargetID == (SoundTarget)targerID || player.Value.TargetID == SoundTarget.All))
+-				{
+-					switch (targerID)
+-					{
+-					case 0:
+-						player.Value.SetAisac(2, volume);
+-						break;
+-					case 1:
+-						player.Value.SetAisac(3, volume);
+-						break;
+-					}
+-					player.Value.NeedUpdate = true;
+-				}
+-			}
+-		}
++		private ISoundBackend Backend => SoundBackendRegistry.Current;
++		public float _masterVolume { get => Backend.MasterVolume; set => Backend.SetMasterVolume(value); }
++
++		public void Initialize(InitParam param) => Backend.Initialize(new SoundInitOptions
++		{
++			AcfFilePath = param.AcfFilePath,
++			PlayerCount = param.PlayerNum,
++			SyncTimerPlayerIds = param.UseSyncTimerPlayerIDs?.Keys
++		});
++
++		public void Play(PlaySetting setting) => Backend.Play(new SoundPlayRequest
++		{
++			PlayerId = setting.PlayerID,
++			CueSheetId = setting.AcbID,
++			CueIndex = setting.CueIndex,
++			Prepare = setting.Prepare,
++			StartTimeMs = setting.StartTime,
++			IsFader = setting.IsFader,
++			FadeInTimeMs = setting.FadeInTime,
++			FadeOutTimeMs = setting.FadeOutTime,
++			SpeakerTarget = setting.SpekerTarget,
++			Volume = setting.Volume
++		});
++
++		public void Execute() => Backend.Execute();
++		public void InitalizeAnalyzer() => Backend.InitalizeAnalyzer();
++		public void DisposeAnalyzer() => Backend.DisposeAnalyzer();
++		public bool AttachAnalyzerToExPlayer() => Backend.AttachAnalyzerToExPlayer();
++		public bool DetachAnalyzerFromExPlayer() => Backend.DetachAnalyzerFromExPlayer();
++		public bool AnalyzerAttached() => Backend.AnalyzerAttached();
++		public void UpdateAnalyzer() => Backend.UpdateAnalyzer();
++		public float GetLevelData(int index) => Backend.GetLevelData(index);
++		public void Terminate() => Backend.Terminate();
++		public bool LoadCueSheet(int id, string filePath) => Backend.LoadCueSheet(id, filePath);
++		public void UnloadCueSheet(int id) => Backend.UnloadCueSheet(id);
++		public void UnloadCueSheetAll() => Backend.UnloadCueSheetAll();
++		public void Seek(int playerID, long seekMsec) => Backend.Seek(playerID, seekMsec);
++		public void Stop(int playerID, bool forceStop = false) => Backend.Stop(playerID, forceStop);
++		public long GetPlayTiming(int playerID) => Backend.GetPlayTiming(playerID);
++		public void StopAll() => Backend.StopAll();
++		public void Pause(int playerID, bool onOff) => Backend.Pause(playerID, onOff);
++		public void SetVolume(int playerID, float volume) => Backend.SetVolume(playerID, volume);
++		public float Adjust0_1(float volume) => Backend.Adjust0_1(volume);
++		public void SetAisac(int playerID, int aisacID, float value) => Backend.SetAisac(playerID, aisacID, value);
++		public void SetAisacAll(int aisacID, float value) => Backend.SetAisacAll(aisacID, value);
++		public void ClearAisac(int playerID, int aisacID) => Backend.ClearAisac(playerID, aisacID);
++		public void ClearAisacAll(int playerID) => Backend.ClearAisacAll(playerID);
++		public void SetMasterVolume(float volume) => Backend.SetMasterVolume(volume);
++		public void ResetMasterVolume() => Backend.ResetMasterVolume();
++		public bool IsPlaying(int playerID) => Backend.IsPlaying(playerID);
++		public bool IsPlayEnd(int playerID) => Backend.IsPlayEnd(playerID);
++		public void SetHeadPhoneVolume(int targerID, float volume) => Backend.SetHeadPhoneVolume(targerID, volume);
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/SoundManager.cs b/Assets/Scripts/Assembly-CSharp/Manager/SoundManager.cs
+index da7928d5..50737379 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/SoundManager.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/SoundManager.cs
+@@ -418,7 +418,7 @@ namespace Manager
+ 			SoundCtrl instance = Singleton<SoundCtrl>.Instance;
+ 			instance.Stop(2);
+ 			instance.Pause(2, false);
+-			if (!File.Exists(filePath + ".acb") || !File.Exists(filePath + ".awb"))
++			if (Maimai.CrossPlatform.Content.ContentProviderRegistry.Current == null && (!File.Exists(filePath + ".acb") || !File.Exists(filePath + ".awb")))
+ 			{
+ 				return false;
+ 			}
+@@ -429,7 +429,8 @@ namespace Manager
+ 
+ 		public static bool IsMusicPrepare()
+ 		{
+-			return Singleton<SoundCtrl>.Instance.IsPlaying(2);
++			return Maimai.CrossPlatform.Audio.SoundBackendRegistry.Current is Maimai.CrossPlatform.Audio.UnityAudioSoundBackend audio
++				? audio.IsChannelClipReady(2) : Singleton<SoundCtrl>.Instance.IsPlaying(2);
+ 		}
+ 
+ 		public static void StartMusic()
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/UserData.cs b/Assets/Scripts/Assembly-CSharp/Manager/UserData.cs
+index 058bc9e1..cbf9e2e5 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/UserData.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/UserData.cs
+@@ -52,7 +52,8 @@ namespace Manager
+ 			Trial = 4,
+ 			Ghost = 5,
+ 			Npc = 6,
+-			Boss = 7
++			Boss = 7,
++			Local = 8
+ 		}
+ 
+ 		public enum MaiMileGetKind
+diff --git a/Assets/Scripts/Assembly-CSharp/Manager/WasapiExclusive.cs b/Assets/Scripts/Assembly-CSharp/Manager/WasapiExclusive.cs
+index 539161d6..ca18a9f5 100644
+--- a/Assets/Scripts/Assembly-CSharp/Manager/WasapiExclusive.cs
++++ b/Assets/Scripts/Assembly-CSharp/Manager/WasapiExclusive.cs
+@@ -8,6 +8,7 @@ namespace Manager
+ 	{
+ 		public static void Intialize()
+ 		{
++#if UNITY_STANDALONE_WIN && MAIMAI_USE_CRIWARE
+ 			CriAtomUserExtension.WaveFormatExtensible format = default(CriAtomUserExtension.WaveFormatExtensible);
+ 			format.Format = default(CriAtomUserExtension.WaveFormatEx);
+ 			format.Format.wFormatTag = 65534;
+@@ -32,6 +33,7 @@ namespace Manager
+ 			format.Format.nAvgBytesPerSec = format.Format.nSamplesPerSec * format.Format.nBlockAlign;
+ 			CriAtomUserExtension.SetAudioBufferTime(160000uL);
+ 			CriAtomUserExtension.SetAudioClientFormat(ref format);
++#endif
+ 		}
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Mecha/Bd15070_4Control.cs b/Assets/Scripts/Assembly-CSharp/Mecha/Bd15070_4Control.cs
+index ca64dd6b..f58eab09 100644
+--- a/Assets/Scripts/Assembly-CSharp/Mecha/Bd15070_4Control.cs
++++ b/Assets/Scripts/Assembly-CSharp/Mecha/Bd15070_4Control.cs
+@@ -1,5 +1,9 @@
+ using System.Diagnostics;
++#if MAIMAI_ENABLE_SERIAL
+ using System.IO.Ports;
++#else
++using Maimai.CrossPlatform.Serial;
++#endif
+ using Comio;
+ using Comio.BD15070_4;
+ using DB;
+@@ -46,8 +50,10 @@ namespace Mecha
+ 		private Color32 _ledMultiColor;
+ 
+ 		private FirmUpdateMode _firmUpdateMode;
++#if MAIMAI_ENABLE_SERIAL
+ 
+ 		private readonly System.Diagnostics.Process _firmProsess;
++#endif
+ 
+ 		private FirmUpdateResultId _firmUpdateResultId;
+ 
+@@ -64,7 +70,9 @@ namespace Mecha
+ 			_ledData = new LedData();
+ 			_ledMultiColor = default(Color32);
+ 			_firmUpdateMode = FirmUpdateMode.Idle;
++#if MAIMAI_ENABLE_SERIAL
+ 			_firmProsess = null;
++#endif
+ 			_firmUpdateResultId = FirmUpdateResultId.Init;
+ 			_stopwatch = new Stopwatch();
+ 			_errorNo = ErrorNo.Begin;
+@@ -324,6 +332,7 @@ namespace Mecha
+ 				}
+ 				break;
+ 			case FirmUpdateMode.ProcWait:
++#if MAIMAI_ENABLE_SERIAL
+ 				if (_firmProsess.HasExited)
+ 				{
+ 					if (_firmProsess.ExitCode == 0 || _firmProsess.ExitCode == 1)
+@@ -339,6 +348,9 @@ namespace Mecha
+ 				{
+ 					flag = true;
+ 				}
++#else
++				flag = true;
++#endif
+ 				break;
+ 			case FirmUpdateMode.ResetReq:
+ 				InitHost();
+diff --git a/Assets/Scripts/Assembly-CSharp/MeshButton.cs b/Assets/Scripts/Assembly-CSharp/MeshButton.cs
+index fceae9c2..5a300593 100644
+--- a/Assets/Scripts/Assembly-CSharp/MeshButton.cs
++++ b/Assets/Scripts/Assembly-CSharp/MeshButton.cs
+@@ -28,11 +28,7 @@ public class MeshButton : Button, ICanvasRaycastFilter
+ 	{
+ 		touchArea = (InputManager.TouchPanelArea)Enum.Parse(typeof(InputManager.TouchPanelArea), base.name);
+ 		CustomGraphic customGraphic = base.targetGraphic as CustomGraphic;
+-		vertexArray = new Vector2[customGraphic.vertex.Count];
+-		for (int i = 0; i < customGraphic.vertex.Count; i++)
+-		{
+-			vertexArray[i] = RectTransformUtility.WorldToScreenPoint(Camera.main, new Vector2(base.transform.position.x + customGraphic.vertex[i].x, base.transform.position.y + customGraphic.vertex[i].y));
+-		}
++		vertexArray = customGraphic.vertex.ToArray();
+ 	}
+ 
+ 	private void Update()
+@@ -48,7 +44,7 @@ public class MeshButton : Button, ICanvasRaycastFilter
+ 
+ 	public bool IsRaycastLocationValid(Vector2 sp, Camera eventCamera)
+ 	{
+-		bool flag = IsPointInPolygon(vertexArray, sp);
++		bool flag = IsPointInPolygon(sp);
+ 		if (flag && DebugInput.GetMouseButtonDown(0))
+ 		{
+ 			onTouchDownEvent(touchArea);
+@@ -68,7 +64,7 @@ public class MeshButton : Button, ICanvasRaycastFilter
+ 
+ 	public bool IsPointInPolygon(Vector2 point)
+ 	{
+-		return IsPointInPolygon(vertexArray, point);
++		return RectTransformUtility.ScreenPointToLocalPointInRectangle(targetGraphic.rectTransform, point, Camera.main, out var local) && IsPointInPolygon(vertexArray, local);
+ 	}
+ 
+ 	private bool IsPointInPolygon(Vector2[] polygon, Vector2 point)
+diff --git a/Assets/Scripts/Assembly-CSharp/Monitor/Game/GameCtrl.cs b/Assets/Scripts/Assembly-CSharp/Monitor/Game/GameCtrl.cs
+index 21db3a24..1abb681f 100644
+--- a/Assets/Scripts/Assembly-CSharp/Monitor/Game/GameCtrl.cs
++++ b/Assets/Scripts/Assembly-CSharp/Monitor/Game/GameCtrl.cs
+@@ -510,12 +510,21 @@ namespace Monitor.Game
+ 					}
+ 					if (!note.type.isAllSlide())
+ 					{
++#if MAIMAI_USE_CRIWARE
+ 						if (NotesManager.GetCurrentMsec() - 33f > note.time.msec && !note.playAnsSoundHead)
++#else
++						float answerLeadMs = Maimai.CrossPlatform.Audio.SoundBackendRegistry.Current is Maimai.CrossPlatform.Audio.UnityAudioSoundBackend audioBackend ? audioBackend.OutputLatencyMs : 0f;
++						if (NotesManager.GetCurrentMsec() + answerLeadMs >= note.time.msec && !note.playAnsSoundHead)
++#endif
+ 						{
+ 							Singleton<GameSingleCueCtrl>.Instance.ReserveAnswerSe(MonitorIndex);
+ 							note.playAnsSoundHead = true;
+ 						}
++#if MAIMAI_USE_CRIWARE
+ 						if (note.type.isHold() && NotesManager.GetCurrentMsec() - 33f > note.end.msec && !note.playAnsSoundTail)
++#else
++						if (note.type.isHold() && NotesManager.GetCurrentMsec() + answerLeadMs >= note.end.msec && !note.playAnsSoundTail)
++#endif
+ 						{
+ 							Singleton<GameSingleCueCtrl>.Instance.ReserveAnswerSe(MonitorIndex);
+ 							note.playAnsSoundTail = true;
+diff --git a/Assets/Scripts/Assembly-CSharp/NavigationCharacter.cs b/Assets/Scripts/Assembly-CSharp/NavigationCharacter.cs
+index e34b4eeb..ddbcc5cb 100644
+--- a/Assets/Scripts/Assembly-CSharp/NavigationCharacter.cs
++++ b/Assets/Scripts/Assembly-CSharp/NavigationCharacter.cs
+@@ -1,6 +1,6 @@
+ using UnityEngine;
+ 
+-public class NavigationCharacter : MonoBehaviour
++public partial class NavigationCharacter : MonoBehaviour
+ {
+ 	[HideInInspector]
+ 	public int HashDefault = Animator.StringToHash("Navi_Default");
+diff --git a/Assets/Scripts/Assembly-CSharp/Net/CipherAES.cs b/Assets/Scripts/Assembly-CSharp/Net/CipherAES.cs
+index 773a38eb..ef19e3a4 100644
+--- a/Assets/Scripts/Assembly-CSharp/Net/CipherAES.cs
++++ b/Assets/Scripts/Assembly-CSharp/Net/CipherAES.cs
+@@ -1,34 +1,11 @@
+-using System;
+-using System.Runtime.InteropServices;
++using Maimai.CrossPlatform.Net;
+ using MAI2.Util;
+ 
+ namespace Net
+ {
+ 	internal class CipherAES : Singleton<CipherAES>
+ 	{
+-		[DllImport("Cake")]
+-		private static extern int GetEncryptedSize(int inSize);
+-
+-		[DllImport("Cake")]
+-		private static extern bool Encrypt(byte[] inData, byte[] outData, int inSize, ref int outSize);
+-
+-		[DllImport("Cake")]
+-		private static extern bool Decrypt(byte[] inData, byte[] outData, int inSize, ref int outSize);
+-
+-		public static bool Encrypt(byte[] data, out byte[] encryptData)
+-		{
+-			encryptData = new byte[GetEncryptedSize(data.Length)];
+-			int outSize = 0;
+-			return Encrypt(data, encryptData, data.Length, ref outSize);
+-		}
+-
+-		public static bool Decrypt(byte[] encryptData, out byte[] plainData)
+-		{
+-			plainData = new byte[encryptData.Length];
+-			int outSize = 0;
+-			bool result = Decrypt(encryptData, plainData, encryptData.Length, ref outSize);
+-			Array.Resize(ref plainData, outSize);
+-			return result;
+-		}
++		public static bool Encrypt(byte[] data, out byte[] encryptData) => ManagedCipherAes.Encrypt(data, out encryptData);
++		public static bool Decrypt(byte[] encryptData, out byte[] plainData) => ManagedCipherAes.Decrypt(encryptData, out plainData);
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Net/NetHttpClient.cs b/Assets/Scripts/Assembly-CSharp/Net/NetHttpClient.cs
+index 475bb640..709cc078 100644
+--- a/Assets/Scripts/Assembly-CSharp/Net/NetHttpClient.cs
++++ b/Assets/Scripts/Assembly-CSharp/Net/NetHttpClient.cs
+@@ -1,560 +1,14 @@
+ using System;
+-using System.IO;
+-using System.IO.Compression;
+-using System.Net;
+-using System.Net.Cache;
+-using System.Net.Security;
+-using System.Runtime.CompilerServices;
+-using System.Runtime.InteropServices;
+-using System.Security.Cryptography;
+-using System.Security.Cryptography.X509Certificates;
+-using System.Text;
+-using System.Threading;
+-using AMDaemon;
+-using AMDaemon.Allnet;
+-using MAI2System;
+-using UnityEngine;
++using Maimai.CrossPlatform.Net;
+ 
+ namespace Net
+ {
+-	public class NetHttpClient
++	public class NetHttpClient : GameHttpClient
+ 	{
+-		public const int DefaultTimeout = 60000;
++		private NetHttpClient(string url) : base(url) { }
+ 
+-		public const int BufferSize = 1024;
+-
+-		public const string Get = "GET";
+-
+-		public const string Post = "POST";
+-
+-		public const string ContentTypeJson = "application/json";
+-
+-		public const string ContentEncodingDeflate = "deflate";
+-
+-		public const int StateInit = 0;
+-
+-		public const int StateReady = 1;
+-
+-		public const int StateRequest = 2;
+-
+-		public const int StateProcess = 3;
+-
+-		public const int StateDone = 4;
+-
+-		public const int StateError = 5;
+-
+-		protected HttpWebRequest _request;
+-
+-		protected HttpWebResponse _response;
+-
+-		protected WaitHandle _waitHandle;
+-
+-		protected RegisteredWaitHandle _timeoutWaitHandle;
+-
+-		protected readonly RequestCachePolicy _cachePolicy = new RequestCachePolicy(RequestCacheLevel.NoCacheNoStore);
+-
+-		protected Stream _responseStream;
+-
+-		protected readonly byte[] _buffer = new byte[1024];
+-
+-		protected readonly MemoryStream _temporaryStream = new MemoryStream(1024);
+-
+-		protected readonly MemoryStream _memoryStream = new MemoryStream(1024);
+-
+-		protected int _state;
+-
+-		protected byte[] _bytes;
+-
+-		protected string _bearer;
+-
+-		[CompilerGenerated]
+-		private readonly string _003CHttpHeaderEncryption_003Ek__BackingField = Marshal.PtrToStringAnsi(GetHttpEncryptHeader());
+-
+-		[CompilerGenerated]
+-		private readonly string _003CDefaultHttpHeaderEncryption_003Ek__BackingField = Marshal.PtrToStringAnsi(GetHttpEncryptVersion());
+-
+-		private static byte[][] hostBytes = null;
+-
+-		private static bool isTrueDll = false;
+-
+-		private const char splitChar = ':';
+-
+-		private static byte[] thumbBytes = new byte[20];
+-
+-		public int TimeOutInMSec { get; set; } = 60000;
+-
+-		public WebExceptionStatus WebException { get; protected set; }
+-
+-		public string Error { get; protected set; } = string.Empty;
+-
+-		public int State
+-		{
+-			get
+-			{
+-				lock (this)
+-				{
+-					return _state;
+-				}
+-			}
+-			set
+-			{
+-				lock (this)
+-				{
+-					_state = value;
+-				}
+-			}
+-		}
+-
+-		public int HttpStatus { get; protected set; } = -1;
+-
+-		protected string HttpHeaderEncryption
+-		{
+-			[CompilerGenerated]
+-			get
+-			{
+-				return _003CHttpHeaderEncryption_003Ek__BackingField;
+-			}
+-		}
+-
+-		protected string DefaultHttpHeaderEncryption
+-		{
+-			[CompilerGenerated]
+-			get
+-			{
+-				return _003CDefaultHttpHeaderEncryption_003Ek__BackingField;
+-			}
+-		}
+-
+-		public MemoryStream GetResponse()
+-		{
+-			return _memoryStream;
+-		}
+-
+-		public string GetBearer()
+-		{
+-			if (_bearer != null)
+-			{
+-				return _bearer;
+-			}
+-			return "";
+-		}
+-
+-		[DllImport("Cake")]
+-		private static extern IntPtr GetHttpEncryptHeader();
+-
+-		[DllImport("Cake")]
+-		private static extern IntPtr GetHttpEncryptVersion();
+-
+-		[DllImport("Cake")]
+-		private static extern bool CheckServerParameter(byte[] inData, byte[] compare);
+-
+-		public static NetHttpClient Create(string url)
+-		{
+-			NetHttpClient netHttpClient = new NetHttpClient();
+-			try
+-			{
+-				if (hostBytes == null)
+-				{
+-					string[] array = Auth.GameServerHost.Split(':');
+-					hostBytes = new byte[array.Length][];
+-					for (int i = 0; i < array.Length; i++)
+-					{
+-						hostBytes[i] = Encoding.ASCII.GetBytes(array[i]);
+-					}
+-					using (FileStream inputStream = new FileStream(Application.dataPath + "\\Plugins\\Cake.dll", FileMode.Open, FileAccess.Read, FileShare.Read))
+-					{
+-						string text = BitConverter.ToString(SHA256.Create().ComputeHash(inputStream)).Replace("-", "").ToLower();
+-						if (AMDaemon.System.IsDevelop ? (ConstParameter.DllHashDev == text) : (ConstParameter.DllHash == text))
+-						{
+-							isTrueDll = true;
+-						}
+-					}
+-				}
+-				if (!isTrueDll)
+-				{
+-					url = "";
+-				}
+-				netHttpClient._request = WebRequest.Create(url) as HttpWebRequest;
+-				netHttpClient._request.CachePolicy = netHttpClient._cachePolicy;
+-				netHttpClient.State = 1;
+-				ServicePointManager.ServerCertificateValidationCallback = CheckServerHash;
+-				ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+-				return netHttpClient;
+-			}
+-			catch (Exception)
+-			{
+-				return null;
+-			}
+-		}
+-
+-		public void Dispose()
+-		{
+-			ReleaseTimeoutWaitHandle();
+-			DestroyRequest();
+-			DestroyReponse();
+-			_temporaryStream.Close();
+-			_temporaryStream.Dispose();
+-			_memoryStream.Close();
+-			_memoryStream.Dispose();
+-		}
+-
+-		public bool Request(byte[] bytes, string userAgent, string bearer, string method = "POST")
+-		{
+-			_request.Method = method;
+-			_request.ContentType = "application/json";
+-			_request.UserAgent = (string.IsNullOrEmpty(userAgent) ? string.Empty : userAgent);
+-			_request.Headers.Add("charset", "UTF-8");
+-			if (bearer != null)
+-			{
+-				_request.Headers.Add("Bearer", bearer);
+-			}
+-			_request.Headers.Add(HttpHeaderEncryption, DefaultHttpHeaderEncryption);
+-			ResetStatus();
+-			try
+-			{
+-				if (bytes != null && bytes.Length != 0)
+-				{
+-					_request.Headers.Add(HttpRequestHeader.ContentEncoding, "deflate");
+-					WriteToRequest(bytes);
+-					State = 2;
+-					return true;
+-				}
+-				_request.ContentLength = 0L;
+-				return Request();
+-			}
+-			catch (WebException ex)
+-			{
+-				SetError(ex.Status, ex.Message, 5, ex.Response as HttpWebResponse);
+-				return false;
+-			}
+-			catch (Exception ex2)
+-			{
+-				SetError(WebExceptionStatus.UnknownError, ex2.Message, 5, null);
+-				return false;
+-			}
+-		}
+-
+-		public bool Request()
+-		{
+-			try
+-			{
+-				_memoryStream.SetLength(0L);
+-				ReleaseTimeoutWaitHandle();
+-				IAsyncResult asyncResult = _request.BeginGetResponse(ResponseCallback, this);
+-				_waitHandle = asyncResult.AsyncWaitHandle;
+-				_timeoutWaitHandle = ThreadPool.RegisterWaitForSingleObject(_waitHandle, TimeoutCallback, this, TimeOutInMSec, true);
+-				State = 3;
+-				return true;
+-			}
+-			catch (WebException ex)
+-			{
+-				SetError(ex.Status, ex.Message, 5, ex.Response as HttpWebResponse);
+-				return false;
+-			}
+-			catch (Exception ex2)
+-			{
+-				SetError(WebExceptionStatus.UnknownError, ex2.Message, 5, null);
+-				return false;
+-			}
+-		}
+-
+-		private void DestroyRequest()
+-		{
+-			if (_request != null)
+-			{
+-				_request.Abort();
+-				_request = null;
+-			}
+-			_bytes = null;
+-		}
+-
+-		private void DestroyReponse()
+-		{
+-			if (_responseStream != null)
+-			{
+-				_responseStream.Close();
+-				_responseStream.Dispose();
+-				_responseStream = null;
+-			}
+-			if (_response != null)
+-			{
+-				HttpStatus = (int)_response.StatusCode;
+-				_response.Close();
+-				_response = null;
+-			}
+-		}
+-
+-		private void ResetStatus()
+-		{
+-			WebException = WebExceptionStatus.Success;
+-			HttpStatus = -1;
+-			Error = string.Empty;
+-		}
+-
+-		private void ReleaseTimeoutWaitHandle()
+-		{
+-			if (_timeoutWaitHandle != null)
+-			{
+-				if (_waitHandle != null)
+-				{
+-					_timeoutWaitHandle.Unregister(_waitHandle);
+-				}
+-				_timeoutWaitHandle = null;
+-			}
+-			if (_waitHandle != null)
+-			{
+-				_waitHandle.Close();
+-				_waitHandle = null;
+-			}
+-		}
+-
+-		private static void TimeoutCallback(object state, bool timedout)
+-		{
+-			if (timedout)
+-			{
+-				NetHttpClient netHttpClient = state as NetHttpClient;
+-				if (netHttpClient._request == null)
+-				{
+-					netHttpClient.SetError(WebExceptionStatus.UnknownError, string.Empty, 5, null);
+-				}
+-				else
+-				{
+-					netHttpClient.SetError(WebExceptionStatus.Timeout, string.Empty, 5, null);
+-				}
+-			}
+-		}
+-
+-		private void SetError(WebExceptionStatus status, string error, int state, HttpWebResponse response)
+-		{
+-			WebException = status;
+-			Error = error;
+-			ReleaseTimeoutWaitHandle();
+-			DestroyReponse();
+-			if (response != null)
+-			{
+-				_bearer = response.Headers.Get("Bearer");
+-				HttpStatus = (int)response.StatusCode;
+-			}
+-			State = state;
+-		}
+-
+-		private void SetSuccess(int state)
+-		{
+-			WebException = WebExceptionStatus.Success;
+-			Error = string.Empty;
+-			_bearer = _response.Headers.Get("Bearer");
+-			DestroyReponse();
+-			State = state;
+-		}
+-
+-		private static void RequestCallback(IAsyncResult asynchronousResult)
+-		{
+-			NetHttpClient netHttpClient = asynchronousResult.AsyncState as NetHttpClient;
+-			Stream stream = null;
+-			MemoryStream memoryStream = new MemoryStream();
+-			try
+-			{
+-				stream = netHttpClient._request.EndGetRequestStream(asynchronousResult);
+-				netHttpClient._temporaryStream.SetLength(0L);
+-				using (DeflateStream deflateStream = new DeflateStream(netHttpClient._temporaryStream, CompressionMode.Compress, true))
+-				{
+-					deflateStream.Write(netHttpClient._bytes, 0, netHttpClient._bytes.Length);
+-					deflateStream.Close();
+-				}
+-				uint num = Adler32(netHttpClient._bytes);
+-				memoryStream.WriteByte(120);
+-				memoryStream.WriteByte(156);
+-				netHttpClient._temporaryStream.Position = 0L;
+-				while (true)
+-				{
+-					int num2 = netHttpClient._temporaryStream.Read(netHttpClient._buffer, 0, 1024);
+-					if (num2 <= 0)
+-					{
+-						break;
+-					}
+-					memoryStream.Write(netHttpClient._buffer, 0, num2);
+-				}
+-				memoryStream.WriteByte((byte)((num >> 24) & 0xFF));
+-				memoryStream.WriteByte((byte)((num >> 16) & 0xFF));
+-				memoryStream.WriteByte((byte)((num >> 8) & 0xFF));
+-				memoryStream.WriteByte((byte)(num & 0xFF));
+-				byte[] encryptData;
+-				if (CipherAES.Encrypt(memoryStream.ToArray(), out encryptData))
+-				{
+-					memoryStream.SetLength(0L);
+-					memoryStream.Write(encryptData, 0, encryptData.Length);
+-					byte[] array = memoryStream.ToArray();
+-					stream.Write(array, 0, array.Length);
+-					netHttpClient.Request();
+-					return;
+-				}
+-				throw new WebException("Encrypt Failed.", WebExceptionStatus.RequestCanceled);
+-			}
+-			catch (WebException ex)
+-			{
+-				netHttpClient.SetError(ex.Status, ex.Message, 5, ex.Response as HttpWebResponse);
+-			}
+-			catch (Exception ex2)
+-			{
+-				netHttpClient.SetError(WebExceptionStatus.UnknownError, ex2.Message, 5, null);
+-			}
+-			finally
+-			{
+-				netHttpClient._bytes = null;
+-				if (stream != null)
+-				{
+-					stream.Close();
+-				}
+-			}
+-		}
+-
+-		private static void ResponseCallback(IAsyncResult asynchronousResult)
+-		{
+-			NetHttpClient netHttpClient = asynchronousResult.AsyncState as NetHttpClient;
+-			try
+-			{
+-				HttpWebRequest request = netHttpClient._request;
+-				netHttpClient._response = request.EndGetResponse(asynchronousResult) as HttpWebResponse;
+-				netHttpClient._responseStream = netHttpClient._response.GetResponseStream();
+-				netHttpClient._temporaryStream.SetLength(0L);
+-				netHttpClient._responseStream.BeginRead(netHttpClient._buffer, 0, 1024, ReadCallback, netHttpClient);
+-			}
+-			catch (WebException ex)
+-			{
+-				netHttpClient.SetError(ex.Status, ex.Message, 5, ex.Response as HttpWebResponse);
+-			}
+-			catch (Exception ex2)
+-			{
+-				netHttpClient.SetError(WebExceptionStatus.UnknownError, ex2.Message, 5, null);
+-			}
+-		}
+-
+-		private static void ReadCallback(IAsyncResult asynchronousResult)
+-		{
+-			NetHttpClient netHttpClient = asynchronousResult.AsyncState as NetHttpClient;
+-			try
+-			{
+-				Stream responseStream = netHttpClient._responseStream;
+-				int num = responseStream.EndRead(asynchronousResult);
+-				if (0 < num)
+-				{
+-					netHttpClient._temporaryStream.Write(netHttpClient._buffer, 0, num);
+-					responseStream.BeginRead(netHttpClient._buffer, 0, 1024, ReadCallback, netHttpClient);
+-				}
+-				else if (asynchronousResult.IsCompleted)
+-				{
+-					netHttpClient.Decrypt();
+-					netHttpClient.Decompress();
+-					netHttpClient.SetSuccess(4);
+-				}
+-			}
+-			catch (WebException ex)
+-			{
+-				netHttpClient.SetError(ex.Status, ex.Message, 5, ex.Response as HttpWebResponse);
+-			}
+-			catch (Exception ex2)
+-			{
+-				netHttpClient.SetError(WebExceptionStatus.UnknownError, ex2.Message, 5, null);
+-			}
+-		}
+-
+-		private void WriteToRequest(byte[] bytes)
+-		{
+-			try
+-			{
+-				_bytes = bytes;
+-				_request.BeginGetRequestStream(RequestCallback, this);
+-			}
+-			catch
+-			{
+-				_bytes = null;
+-				throw;
+-			}
+-		}
+-
+-		private void Decompress()
+-		{
+-			_memoryStream.SetLength(0L);
+-			if (_temporaryStream.Length < 6)
+-			{
+-				return;
+-			}
+-			_temporaryStream.Position = 2L;
+-			_temporaryStream.SetLength(_temporaryStream.Length - 4);
+-			using (DeflateStream deflateStream = new DeflateStream(_temporaryStream, CompressionMode.Decompress, true))
+-			{
+-				while (true)
+-				{
+-					int num = deflateStream.Read(_buffer, 0, 1024);
+-					if (num <= 0)
+-					{
+-						break;
+-					}
+-					_memoryStream.Write(_buffer, 0, num);
+-				}
+-				deflateStream.Close();
+-			}
+-			_memoryStream.Seek(0L, SeekOrigin.Begin);
+-			_temporaryStream.Seek(0L, SeekOrigin.Begin);
+-			_temporaryStream.SetLength(0L);
+-		}
+-
+-		private void Decrypt()
+-		{
+-			using (MemoryStream memoryStream = new MemoryStream())
+-			{
+-				_temporaryStream.Seek(0L, SeekOrigin.Begin);
+-				_temporaryStream.CopyTo(memoryStream);
+-				byte[] plainData;
+-				if (CipherAES.Decrypt(memoryStream.ToArray(), out plainData))
+-				{
+-					_temporaryStream.SetLength(0L);
+-					_temporaryStream.Write(plainData, 0, plainData.Length);
+-					_temporaryStream.Seek(0L, SeekOrigin.Begin);
+-					return;
+-				}
+-				throw new WebException("Decrypt Failed.", WebExceptionStatus.ReceiveFailure);
+-			}
+-		}
+-
+-		private static uint Adler32(byte[] data)
+-		{
+-			uint num = 1u;
+-			uint num2 = 0u;
+-			int num3 = data.Length;
+-			for (int i = 0; i < num3; i++)
+-			{
+-				num = (num + data[i]) % 65521;
+-				num2 = (num2 + num) % 65521;
+-			}
+-			return (num2 << 16) + num;
+-		}
+-
+-		public static bool CheckServerHash(object sender, X509Certificate certificate, X509Chain chain, SslPolicyErrors sslPolicyErrors)
+-		{
+-			try
+-			{
+-				string certHashString = certificate.GetCertHashString();
+-				for (int i = 0; i < thumbBytes.Length; i++)
+-				{
+-					thumbBytes[i] = Convert.ToByte(certHashString.Substring(i * 2, 2), 16);
+-				}
+-				if (-1 != certificate.Subject.IndexOf("CN=*.sic-rd1.jp"))
+-				{
+-					byte[][] array = hostBytes;
+-					for (int j = 0; j < array.Length; j++)
+-					{
+-						if (CheckServerParameter(array[j], thumbBytes))
+-						{
+-							return true;
+-						}
+-					}
+-				}
+-			}
+-			catch (Exception)
+-			{
+-			}
+-			return false;
+-		}
++		public static NetHttpClient Create(string url) =>
++			Uri.TryCreate(url, UriKind.Absolute, out Uri uri) && (uri.Scheme == "https" || uri.Scheme == "http")
++				? new NetHttpClient(url) : null;
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/Net/NetLog.cs b/Assets/Scripts/Assembly-CSharp/Net/NetLog.cs
+index 23ba8b34..f2a74c17 100644
+--- a/Assets/Scripts/Assembly-CSharp/Net/NetLog.cs
++++ b/Assets/Scripts/Assembly-CSharp/Net/NetLog.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System;
+ using System.IO;
+ using UnityEngine;
+@@ -44,7 +45,7 @@ namespace Net
+ 		private void Start()
+ 		{
+ 			string text = DateTime.Now.ToString("yyyy-MM-dd_HHmmss");
+-			string text2 = Application.dataPath + "/../NetLog/";
++			string text2 = CrossPlatformPaths.WritableRoot + "/NetLog/";
+ 			if (!Directory.Exists(text2))
+ 			{
+ 				Directory.CreateDirectory(text2);
+diff --git a/Assets/Scripts/Assembly-CSharp/Net/Packet/Packet.cs b/Assets/Scripts/Assembly-CSharp/Net/Packet/Packet.cs
+index fa4638b0..982716dd 100644
+--- a/Assets/Scripts/Assembly-CSharp/Net/Packet/Packet.cs
++++ b/Assets/Scripts/Assembly-CSharp/Net/Packet/Packet.cs
+@@ -1,5 +1,5 @@
+ using System.Net;
+-using System.Runtime.InteropServices;
++using Maimai.CrossPlatform.Net;
+ using System.Text;
+ using MAI2.Util;
+ using Manager;
+@@ -71,12 +71,6 @@ namespace Net.Packet
+ 			return Singleton<OperationManager>.Instance.GetBaseUri();
+ 		}
+ 
+-		[DllImport("Cake")]
+-		private static extern int GetObfuscatorLength(byte[] inData, int length);
+-
+-		[DllImport("Cake")]
+-		private static extern bool Obfuscator(string api, byte[] outData, int length);
+-
+ 		protected bool Create(INetQuery query, string url = null)
+ 		{
+ 			BaseUrl = url ?? GetServerUrl();
+@@ -251,11 +245,6 @@ namespace Net.Packet
+ 			}
+ 		}
+ 
+-		public static string Obfuscator(string srcStr)
+-		{
+-			byte[] array = new byte[GetObfuscatorLength(Encoding.ASCII.GetBytes(srcStr), srcStr.Length)];
+-			Obfuscator(srcStr, array, srcStr.Length);
+-			return Encoding.ASCII.GetString(array);
+-		}
++		public static string Obfuscator(string srcStr) => ManagedApiObfuscator.Obfuscator(srcStr);
+ 	}
+ }
+diff --git a/Assets/Scripts/Assembly-CSharp/OutputProfiler.cs b/Assets/Scripts/Assembly-CSharp/OutputProfiler.cs
+index 31cab3d5..795a2e52 100644
+--- a/Assets/Scripts/Assembly-CSharp/OutputProfiler.cs
++++ b/Assets/Scripts/Assembly-CSharp/OutputProfiler.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System;
+ using System.IO;
+ using UnityEngine;
+@@ -19,16 +20,16 @@ public class OutputProfiler : MonoBehaviour
+ 	private string GetLogFilePath()
+ 	{
+ 		UnityEngine.Debug.Log(Application.dataPath);
+-		return string.Format("output_{0}_{1}_{2}_{3}_{4}_{5}.log", DateTime.Now.Year, DateTime.Now.Month.ToString("00"), DateTime.Now.Day.ToString("00"), DateTime.Now.Hour.ToString("00"), DateTime.Now.Minute.ToString("00"), DateTime.Now.Second.ToString("00"));
++		return CrossPlatformPaths.WritableRoot + "/" + string.Format("output_{0}_{1}_{2}_{3}_{4}_{5}.log", DateTime.Now.Year, DateTime.Now.Month.ToString("00"), DateTime.Now.Day.ToString("00"), DateTime.Now.Hour.ToString("00"), DateTime.Now.Minute.ToString("00"), DateTime.Now.Second.ToString("00"));
+ 	}
+ 
+ 	private void MoveProfilerFile(string filePath)
+ 	{
+-		if (!Directory.Exists(Application.dataPath + "/../ProfilerLog"))
++		if (!Directory.Exists(CrossPlatformPaths.WritableRoot + "/ProfilerLog"))
+ 		{
+-			Directory.CreateDirectory(Application.dataPath + "/../ProfilerLog");
++			Directory.CreateDirectory(CrossPlatformPaths.WritableRoot + "/ProfilerLog");
+ 		}
+-		File.Move(Application.dataPath + "/../" + filePath, Application.dataPath + "/../ProfilerLog/" + filePath);
++		File.Move(filePath, CrossPlatformPaths.WritableRoot + "/ProfilerLog/" + Path.GetFileName(filePath));
+ 	}
+ 
+ 	private void Update()
+diff --git a/Assets/Scripts/Assembly-CSharp/PartyLink/NFSocket.cs b/Assets/Scripts/Assembly-CSharp/PartyLink/NFSocket.cs
+index fe0ae8f3..ae19d1d6 100644
+--- a/Assets/Scripts/Assembly-CSharp/PartyLink/NFSocket.cs
++++ b/Assets/Scripts/Assembly-CSharp/PartyLink/NFSocket.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System.Net;
+ using System.Net.Sockets;
+ 
+@@ -44,12 +45,13 @@ namespace PartyLink
+ 		public NFSocket(AddressFamily addressFamily, SocketType socketType, ProtocolType protocolType, int mockID)
+ 			: this()
+ 		{
+-			_nfSocket = new Socket(addressFamily, socketType, protocolType);
++			if (CrossPlatformRuntimeConfig.Current.EnableLanPartySockets)
++				_nfSocket = new Socket(addressFamily, socketType, protocolType);
+ 		}
+ 
+ 		public static bool Poll(NFSocket socket, SelectMode mode)
+ 		{
+-			return socket._nfSocket.Poll(0, mode);
++			return socket?._nfSocket?.Poll(0, mode) ?? false;
+ 		}
+ 
+ 		public void Listen(int backlog)
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/AdvDemoProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/AdvDemoProcess.cs
+index 3766c84d..c04c5ebc 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/AdvDemoProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/AdvDemoProcess.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Content;
+ using System.Collections.Generic;
+ using System.Diagnostics;
+ using DB;
+@@ -65,6 +66,8 @@ namespace Process
+ 		{
+ 		}
+ 
++		private readonly ChartPreparation charts = new ChartPreparation();
++
+ 		public override void OnStart()
+ 		{
+ 			GameManager.Initialize();
+@@ -83,6 +86,13 @@ namespace Process
+ 				GameManager.SelectMusicID[i] = rankings[instance.GetPlayDemoIndex()].MusicId;
+ 				GameManager.SelectDifficultyID[i] = 0;
+ 			}
++			charts.Begin(StartPlayback);
++		}
++
++		private void StartPlayback()
++		{
++			MusicRankingManager instance = Singleton<MusicRankingManager>.Instance;
++			var rankings = instance.Rankings;
+ 			Singleton<GamePlayManager>.Instance.AddPlayLog();
+ 			Singleton<GamePlayManager>.Instance.InitializeAdvertise();
+ 			MusicData music = Singleton<DataManager>.Instance.GetMusic(rankings[instance.GetPlayDemoIndex()].MusicId);
+@@ -178,6 +188,7 @@ namespace Process
+ 
+ 		public override void OnUpdate()
+ 		{
++			if (!charts.Ready()) return;
+ 			bool num = UpdateCheckReboot();
+ 			bool flag = false;
+ 			bool flag2 = CheckButtonOrAime();
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/DataSaveProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/DataSaveProcess.cs
+index 9c21d40e..61871a4a 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/DataSaveProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/DataSaveProcess.cs
+@@ -65,6 +65,7 @@ namespace Process
+ 			container.processManager.SendMessage(new Message(ProcessType.CommonProcess, 20000));
+ 			CalcAndAddCirclePoint();
+ 			SaveDataFix();
++			for (int i = 0; i < _monitors.Length; i++) Maimai.CrossPlatform.Profiles.LocalAime.Save(Singleton<UserDataManager>.Instance.GetUserData(i));
+ 			for (int j = 0; j < _monitors.Length; j++)
+ 			{
+ 				UserData userData = Singleton<UserDataManager>.Instance.GetUserData(j);
+@@ -99,7 +100,7 @@ namespace Process
+ 			bool flag = false;
+ 			for (int k = 0; k < _monitors.Length; k++)
+ 			{
+-				if (Singleton<UserDataManager>.Instance.GetUserData(k).IsAimeUser())
++				if (Singleton<UserDataManager>.Instance.GetUserData(k).IsAimeUser() && Singleton<UserDataManager>.Instance.GetUserData(k).UserType != UserData.UserIDType.Local)
+ 				{
+ 					flag = true;
+ 				}
+@@ -108,7 +109,7 @@ namespace Process
+ 			{
+ 				for (int l = 0; l < _monitors.Length; l++)
+ 				{
+-					if (Singleton<UserDataManager>.Instance.GetUserData(l).IsAimeUser())
++					if (Singleton<UserDataManager>.Instance.GetUserData(l).IsAimeUser() && Singleton<UserDataManager>.Instance.GetUserData(l).UserType != UserData.UserIDType.Local)
+ 					{
+ 						container.processManager.EnqueueMessage(l, WindowMessageID.DataSaveError);
+ 					}
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/Entry/State/ConfirmEntry.cs b/Assets/Scripts/Assembly-CSharp/Process/Entry/State/ConfirmEntry.cs
+index 9b7fe3f9..4ea81faf 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/Entry/State/ConfirmEntry.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/Entry/State/ConfirmEntry.cs
+@@ -153,6 +153,12 @@ namespace Process.Entry.State
+ 				_mode.Mode = ProcMode.Reading;
+ 				break;
+ 			case ProcMode.Reading:
++				if (Maimai.CrossPlatform.Profiles.LocalAime.Tap(Monitors[0]))
++				{
++					_tryAime.Discard();
++					Context.SetState(StateType.DoneEntry);
++					break;
++				}
+ 				if (!_tryAime.IsError)
+ 				{
+ 					switch (InputResponse())
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/GameProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/GameProcess.cs
+index 5a855c50..e7f066f7 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/GameProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/GameProcess.cs
+@@ -1,3 +1,5 @@
++using Maimai.CrossPlatform.Content;
++using Maimai.CrossPlatform.Audio;
+ using System;
+ using System.Collections.Generic;
+ using System.Diagnostics;
+@@ -95,17 +97,24 @@ namespace Process
+ 
+ 		public override void OnAddProcess()
+ 		{
++			Maimai.CrossPlatform.Content.RemoteAssets.PrewarmSelection(container.assetManager);
+ 			container.processManager.SendMessage(new Message(ProcessType.CommonProcess, 20050, true));
+ 		}
+ 
+-		public override void OnStart()
++		private readonly ChartPreparation charts = new ChartPreparation();
++
++		public override void OnStart() => charts.Begin(StartGame);
++
++		private void StartGame()
+ 		{
+ 			SystemConfig.unloadUnusedAndGC();
++#if !UNITY_WEBGL || UNITY_EDITOR
+ 			_gcCount = GC.CollectionCount(0);
+ 			if (!GameManager.IsNoteCheckMode && !GameManager.IsMovieCheckMode)
+ 			{
+ 				GarbageCollector.GCMode = GarbageCollector.Mode.Disabled;
+ 			}
++#endif
+ 			WebCamManager.ClearGamePhotoBuffer();
+ 			GameObject prefs = Resources.Load<GameObject>("Process/Game/GameProcess");
+ 			_monitors = new GameMonitor[2]
+@@ -246,6 +255,7 @@ namespace Process
+ 		public void UpdateNotes()
+ 		{
+ 			NotesManager.UpdateTimer();
++			if (_startMusic && MediaTrace.Enabled) MediaTrace.Sample(_gameMovie);
+ 			for (int i = 0; i < 4; i++)
+ 			{
+ 				NotesManager.Instance(i).updateNotes();
+@@ -345,6 +355,7 @@ namespace Process
+ 
+ 		public override void OnUpdate()
+ 		{
++			if (!charts.Ready()) return;
+ 			Singleton<GamePlayManager>.Instance.PlayHeadUpdate();
+ 			switch (_sequence)
+ 			{
+@@ -354,6 +365,8 @@ namespace Process
+ 				{
+ 					break;
+ 				}
++				if (MediaTrace.LogStages)
++					UnityEngine.Debug.Log("Game prepare ready: music, movie and both monitors");
+ 				container.processManager.NotificationFadeIn();
+ 				_sequence = GameSequence.Sync;
+ 				_trackSkipWait.Reset();
+@@ -409,7 +422,7 @@ namespace Process
+ 				if (_startWait.ElapsedMilliseconds > 1000)
+ 				{
+ 					_sequence = GameSequence.StartWait;
+-					NotesManager.StartPlay(0f);
++
+ 					MusicData music = Singleton<DataManager>.Instance.GetMusic(GameManager.SelectMusicID[0]);
+ 					container.processManager.SendMessage(new Message(ProcessType.CommonProcess, 61000, music.bpm));
+ 					GameMonitor[] monitors = _monitors;
+@@ -426,8 +439,12 @@ namespace Process
+ 				if (_startWait.ElapsedMilliseconds > 91)
+ 				{
+ 					_sequence = GameSequence.Play;
+-					_gameMovie.Play(0);
++					_gameMovie.Play(0, 0);
++					float endFrame = Mathf.Max(NotesManager.Instance(0).getEndPlayFrame(), NotesManager.Instance(1).getEndPlayFrame());
++					if (endFrame > 0)
++						SoundBackendRegistry.Current.SetCueDurationMs(1, 0, (long)(endFrame * 1000d / 60d) + 2000);
+ 					SoundManager.StartMusic();
++					NotesManager.StartPlay(SoundBackendRegistry.Current is UnityAudioSoundBackend audio ? audio.MusicStartOffsetMs : 0f);
+ 					_startMusic = true;
+ 				}
+ 				break;
+@@ -653,6 +670,7 @@ namespace Process
+ 				UpdateNotes();
+ 				if (_monitors[0].IsPlayEnd() && _monitors[1].IsPlayEnd())
+ 				{
++					SoundBackendRegistry.Current.CompleteTrack(2);
+ 					if (!IsPartyPlay())
+ 					{
+ 						_sequence = GameSequence.ResultEnd;
+@@ -680,6 +698,8 @@ namespace Process
+ 			bool flag5 = false;
+ 			if (((_startMusic && SoundManager.IsEndMusic() && _monitors[0].IsPlayEnd() && _monitors[1].IsPlayEnd() && _sequence != GameSequence.Release && _endWait.ElapsedMilliseconds > 6000) || IsTrackSkipWaitEnd() || Singleton<GamePlayManager>.Instance.IsQuickRetry()) && _sequence == GameSequence.FinalWait)
+ 			{
++				if (MediaTrace.LogStages)
++					UnityEngine.Debug.Log($"Game FinalWait exit: musicEnd={SoundManager.IsEndMusic()} monitorEnd={_monitors[0].IsPlayEnd()}/{_monitors[1].IsPlayEnd()} skip={IsTrackSkip()} retry={Singleton<GamePlayManager>.Instance.IsQuickRetry()} waitMs={_endWait.ElapsedMilliseconds}");
+ 				SetRelease();
+ 				flag5 = true;
+ 			}
+@@ -925,6 +945,7 @@ namespace Process
+ 					}
+ 				}
+ 			}
++#if !UNITY_WEBGL || UNITY_EDITOR
+ 			int num = GC.CollectionCount(0);
+ 			int gcCount = _gcCount;
+ 			if (!GameManager.IsNoteCheckMode && !GameManager.IsMovieCheckMode)
+@@ -932,10 +953,12 @@ namespace Process
+ 				GarbageCollector.GCMode = GarbageCollector.Mode.Enabled;
+ 			}
+ 			GC.Collect();
++#endif
+ 		}
+ 
+ 		private void ForceGC()
+ 		{
++#if !UNITY_WEBGL || UNITY_EDITOR
+ 			if (!GameManager.IsNoteCheckMode && !GameManager.IsMovieCheckMode)
+ 			{
+ 				int num = GC.CollectionCount(0);
+@@ -946,6 +969,7 @@ namespace Process
+ 				_gcCount = num;
+ 				GarbageCollector.GCMode = GarbageCollector.Mode.Disabled;
+ 			}
++#endif
+ 		}
+ 
+ 		private long GetNowNoteTime()
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/MusicSelectProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/MusicSelectProcess.cs
+index cde7be3d..eab777ce 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/MusicSelectProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/MusicSelectProcess.cs
+@@ -872,6 +872,7 @@ namespace Process
+ 
+ 		public override void OnAddProcess()
+ 		{
++			Maimai.CrossPlatform.Content.RemoteAssets.PrewarmSelection(container.assetManager);
+ 		}
+ 
+ 		private void SyncNext(SubSequence nextSequence)
+@@ -1187,14 +1188,14 @@ namespace Process
+ 			Sprite[] array3 = Resources.LoadAll<Sprite>("Process/MusicSelect/Sprites/Option");
+ 			foreach (Sprite sprite in array3)
+ 			{
+-				dictionary2.Add(sprite.name, sprite);
++				dictionary2.TryAdd(sprite.name, sprite);
+ 			}
+ 			_optionValueSprites = new ReadOnlyDictionary<string, Sprite>(dictionary2);
+ 			dictionary2 = new Dictionary<string, Sprite>();
+ 			array3 = Resources.LoadAll<Sprite>("Process/MusicSelect/Sprites/Sort");
+ 			foreach (Sprite sprite2 in array3)
+ 			{
+-				dictionary2.Add(sprite2.name, sprite2);
++				dictionary2.TryAdd(sprite2.name, sprite2);
+ 			}
+ 			_sortValueSprites = new ReadOnlyDictionary<string, Sprite>(dictionary2);
+ 			_subSequenceArray = new SequenceBase[MonitorArray.Length][];
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/PlInformationProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/PlInformationProcess.cs
+index a28d81e3..e31c3056 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/PlInformationProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/PlInformationProcess.cs
+@@ -371,6 +371,7 @@ namespace Process
+ 						_monitors[i]._isDataConversion = true;
+ 						_monitors[i]._isConvertedData = true;
+ 						break;
++					case UserData.UserIDType.Local:
+ 					case UserData.UserIDType.Guest:
+ 					case UserData.UserIDType.New:
+ 						_monitors[i]._isDataConversion = true;
+@@ -640,6 +641,9 @@ namespace Process
+ 						Singleton<UserDataManager>.Instance.SetDefault(num);
+ 						ChangeDefaultParam(num);
+ 						break;
++					case UserData.UserIDType.Local:
++						ChangeDefaultParam(num);
++						break;
+ 					case UserData.UserIDType.Guest:
+ 						Singleton<UserDataManager>.Instance.SetDefault(num);
+ 						Singleton<UserDataManager>.Instance.SetGuestContentBit(num);
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/PowerOnProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/PowerOnProcess.cs
+index 20cc8100..495e24ea 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/PowerOnProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/PowerOnProcess.cs
+@@ -1,6 +1,9 @@
++using Maimai.CrossPlatform.Core;
+ using System;
+ using System.Diagnostics;
++#if MAIMAI_ENABLE_SERIAL
+ using System.IO.Ports;
++#endif
+ using AMDaemon;
+ using AMDaemon.Allnet;
+ using DB;
+@@ -109,7 +112,7 @@ namespace Process
+ 					_monitors[i].Initialize(i, true);
+ 				}
+ 				container.assetManager.Initialize();
+-				Singleton<SlideManager>.Instance.Initialize(Application.streamingAssetsPath + "/Table/slide/");
++				Singleton<SlideManager>.Instance.Initialize(CrossPlatformPaths.DataRoot + "/Table/slide/");
+ 				GameNoteImageContainer.Initialize();
+ 				GameParticleContainer.Initialize();
+ 				GameNotePrefabContainer.Initialize();
+@@ -143,7 +146,10 @@ namespace Process
+ 					Singleton<SystemConfig>.Instance.initializeAfterAMDaemonReady();
+ 					Singleton<OperationManager>.Instance.Initialize();
+ 					MechaManager.InitParam initParam = new MechaManager.InitParam();
+-					string[] portNames = SerialPort.GetPortNames();
++					string[] portNames = Array.Empty<string>();
++#if MAIMAI_ENABLE_SERIAL
++					if (!Singleton<SystemConfig>.Instance.config.IsDummyLed) portNames = SerialPort.GetPortNames();
++#endif
+ 					int num = Array.IndexOf(portNames, "COM20");
+ 					int num2 = Array.IndexOf(portNames, "COM24");
+ 					int num3 = Array.IndexOf(portNames, "COM28");
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/ResultProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/ResultProcess.cs
+index cd009961..c7c03574 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/ResultProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/ResultProcess.cs
+@@ -128,6 +128,7 @@ namespace Process
+ 
+ 		public override void OnAddProcess()
+ 		{
++			Maimai.CrossPlatform.Content.RemoteAssets.PrewarmSelection(container.assetManager);
+ 		}
+ 
+ 		public ResultStagingSequence GetStagingSequence(int index)
+@@ -431,6 +432,7 @@ namespace Process
+ 				}
+ 				SetPlayResultParam(m);
+ 				_monitors[m].SetMyBestAchievement(bestScore, diffScore, _isNewRecord[m]);
++				Maimai.CrossPlatform.Profiles.LocalAime.Save(_userData[m]);
+ 				bool flag3 = _userData[m].Option.DispJudge.IsCritical();
+ 				_monitors[m].SetActiveCriticalScore(flag3);
+ 				NoteScore.EScoreType[] array = (NoteScore.EScoreType[])Enum.GetValues(typeof(NoteScore.EScoreType));
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/StartupProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/StartupProcess.cs
+index 97ec581b..8c0e4eba 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/StartupProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/StartupProcess.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Core;
+ using System.Diagnostics;
+ using System.Text;
+ using AMDaemon;
+@@ -97,7 +98,7 @@ namespace Process
+ 			SetupUi();
+ 			Singleton<OperationManager>.Instance.SetCoinBlockerMode(CoinBlocker.Mode.Initialize);
+ 			MechaManager.SetAllCuOff();
+-			GameManager.StreamingAssetsPath = Application.streamingAssetsPath;
++			GameManager.StreamingAssetsPath = CrossPlatformPaths.DataRoot;
+ 			Singleton<DataManager>.Instance.Load();
+ 			SingletonStateMachine<AmManager, AmManager.EState>.Instance.AimeReader.EnableRead(false);
+ 			SingletonStateMachine<AmManager, AmManager.EState>.Instance.StartTouchPanel();
+@@ -260,7 +261,7 @@ namespace Process
+ 					DeliveryChecker.IManager manager4 = DeliveryChecker.get();
+ 					timer.Reset();
+ 					timer.Start();
+-					if (manager4 == null)
++					if (!CrossPlatformRuntimeConfig.Current.EnableLanPartySockets || manager4 == null)
+ 					{
+ 						_state = StartUpState.Ready;
+ 						_statusSubMsg[10] = ConstParameter.TestString_NA;
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/TutorialProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/TutorialProcess.cs
+index baf15691..3049aaa6 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/TutorialProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/TutorialProcess.cs
+@@ -1,3 +1,4 @@
++using Maimai.CrossPlatform.Content;
+ using System;
+ using System.Diagnostics;
+ using DB;
+@@ -54,6 +55,8 @@ namespace Process
+ 		{
+ 		}
+ 
++		private readonly ChartPreparation charts = new ChartPreparation();
++
+ 		public override void OnStart()
+ 		{
+ 			GameManager.IsTutorial = true;
+@@ -70,6 +73,12 @@ namespace Process
+ 				GameManager.SelectDifficultyID[i] = 0;
+ 				_skipInputTimer[i] = 0L;
+ 			}
++			charts.Begin(StartPlayback);
++		}
++
++		private void StartPlayback()
++		{
++			int num = GameManager.SelectMusicID[0];
+ 			Singleton<GamePlayManager>.Instance.AddPlayLog();
+ 			Singleton<GamePlayManager>.Instance.Initialize();
+ 			for (int j = 0; j < _monitors.Length; j++)
+@@ -100,6 +109,7 @@ namespace Process
+ 
+ 		public override void OnUpdate()
+ 		{
++			if (!charts.Ready()) return;
+ 			TutorialMonitor[] monitors;
+ 			switch (_sequence)
+ 			{
+@@ -210,7 +220,7 @@ namespace Process
+ 
+ 		public override void OnRelease()
+ 		{
+-			UnityEngine.Object.Destroy(_gameMovie.gameObject);
++			if (_gameMovie) UnityEngine.Object.Destroy(_gameMovie.gameObject);
+ 			_gameMovie = null;
+ 			if (_monitors != null)
+ 			{
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/UserDataDLProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/UserDataDLProcess.cs
+index a8bbbd06..c1350e5a 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/UserDataDLProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/UserDataDLProcess.cs
+@@ -81,7 +81,7 @@ namespace Process
+ 		private void StateUserDataCheck()
+ 		{
+ 			UserData userData = Singleton<UserDataManager>.Instance.GetUserData(_userIndex);
+-			if (!userData.IsEntry)
++			if (!userData.IsEntry || userData.UserType == UserData.UserIDType.Local)
+ 			{
+ 				ToNextUser();
+ 				return;
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/UserDataULProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/UserDataULProcess.cs
+index 72a543a4..a1454175 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/UserDataULProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/UserDataULProcess.cs
+@@ -54,7 +54,7 @@ namespace Process
+ 		private void StateUserDataCheck()
+ 		{
+ 			UserData userData = Singleton<UserDataManager>.Instance.GetUserData(_userIndex);
+-			if (!userData.IsEntry)
++			if (!userData.IsEntry || userData.UserType == UserData.UserIDType.Local)
+ 			{
+ 				NextUserIndex();
+ 			}
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/UserNewItemDLProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/UserNewItemDLProcess.cs
+index 08185db2..81ee987d 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/UserNewItemDLProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/UserNewItemDLProcess.cs
+@@ -74,6 +74,7 @@ namespace Process
+ 			}
+ 			switch (userData.UserType)
+ 			{
++			case UserData.UserIDType.Local:
+ 			case UserData.UserIDType.Guest:
+ 			case UserData.UserIDType.New:
+ 				ToNextUser();
+diff --git a/Assets/Scripts/Assembly-CSharp/Process/UserNewItemListDLProcess.cs b/Assets/Scripts/Assembly-CSharp/Process/UserNewItemListDLProcess.cs
+index 98857380..2c3c46b0 100644
+--- a/Assets/Scripts/Assembly-CSharp/Process/UserNewItemListDLProcess.cs
++++ b/Assets/Scripts/Assembly-CSharp/Process/UserNewItemListDLProcess.cs
+@@ -74,6 +74,7 @@ namespace Process
+ 			}
+ 			switch (userData.UserType)
+ 			{
++			case UserData.UserIDType.Local:
+ 			case UserData.UserIDType.Guest:
+ 			case UserData.UserIDType.New:
+ 				ToNextUser();

@@ -1,0 +1,25 @@
+name = "sinmai-title-server"
+main = "src/entries/cloudflare.ts"
+compatibility_date = "2025-04-01"
+routes = [
+  { pattern = "sinmai.example.com", custom_domain = true }
+]
+
+[vars]
+MAIMAI_ROM_VERSION = "1.70.00"
+MAIMAI_DATA_VERSION = "1.70.00"
+MAIMAI_SERVER_NAME = "Sinmai CF"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "sinmai-db"
+database_id = "YOUR_D1_DATABASE_ID"
+
+# Option B: Bind a Cloudflare KV namespace instead of D1
+# [[kv_namespaces]]
+# binding = "KV"
+# id = "<YOUR_KV_NAMESPACE_ID>"
+
+[[r2_buckets]]
+binding = "ASSETS"
+bucket_name = "sinmai-assets"

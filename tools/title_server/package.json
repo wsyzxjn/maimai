@@ -1,0 +1,28 @@
+{
+  "name": "sinmai-serverless-title-server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx src/entries/node.ts",
+    "dev:cf": "wrangler dev",
+    "typecheck": "tsc --noEmit",
+    "build:cf": "node scripts/build.mjs cf",
+    "build:eo": "node scripts/build.mjs eo",
+    "build": "node scripts/build.mjs all",
+    "test": "tsx --test tests/protocol.test.ts"
+  },
+  "dependencies": {
+    "hono": "^4.7.0"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250401.0",
+    "@types/node": "^22.0.0",
+    "cf": "1.0.0-rc.7",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0",
+    "wrangler": "^4.170.0"
+  },
+  "packageManager": "pnpm@11.21.0+sha512.521705bce689924eac72f5a3587122f362689ef6571e55ba80076fd637c11132ecffada26fad4ea79c485bfddbfd3d5a2a5b05805a77e893de71ec8a6cca3bb1"
+}

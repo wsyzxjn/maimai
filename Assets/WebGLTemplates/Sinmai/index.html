@@ -1,0 +1,150 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <link rel="icon" href="data:,">
+  <title>{{{ PRODUCT_NAME }}}</title>
+  <style>
+    html, body, canvas { width: 100%; height: 100%; margin: 0; display: block; background: black; }
+    html, body { overscroll-behavior: none; font-family: system-ui, -apple-system, sans-serif; }
+    canvas {
+      touch-action: none;
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
+    #loader {
+      position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      background: #0a1927; color: #e7f5fb; gap: 14px; padding: 24px; text-align: center; z-index: 20;
+    }
+    #loader h1 { margin: 0; font-size: 24px; letter-spacing: 0.04em; }
+    #bar-wrap { width: min(340px, 80vw); height: 10px; background: #274053; border-radius: 999px; overflow: hidden; }
+    #bar { width: 0%; height: 100%; background: #3fe0d5; transition: width 0.15s ease; }
+    #status { font-size: 14px; color: #9dbbcb; }
+    #save-pill {
+      position: fixed; left: 12px; top: 12px; z-index: 15; display: none; align-items: center; gap: 8px;
+      background: rgba(23, 44, 62, 0.82); color: #e7f5fb; border: 1px solid rgba(63, 224, 213, 0.35);
+      border-radius: 999px; padding: 6px 12px; font-size: 12px; backdrop-filter: blur(6px);
+    }
+    #save-pill button {
+      background: #3fe0d5; color: #172c3e; border: 0; border-radius: 999px; padding: 3px 10px;
+      font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="unity-canvas" tabindex="0" aria-label="maimai"></canvas>
+  <div id="loader">
+    <h1>Sinmai</h1>
+    <div id="bar-wrap"><div id="bar"></div></div>
+    <output id="status">正在加载游戏资源…</output>
+  </div>
+  <div id="save-pill">
+    <span id="save-label">云端存档已就绪</span>
+    <button id="copy-save" type="button">复制存档链接</button>
+  </div>
+  <script id="unity-loader" src="Build/{{{ LOADER_FILENAME }}}?v="></script>
+  <script>
+    const canvas = document.querySelector('canvas');
+    canvas.addEventListener('pointerdown', () => canvas.focus({preventScroll: true}));
+    const loader = document.querySelector('#loader');
+    const bar = document.querySelector('#bar');
+    const status = document.querySelector('output');
+    const savePill = document.querySelector('#save-pill');
+    const saveLabel = document.querySelector('#save-label');
+    const copyBtn = document.querySelector('#copy-save');
+
+    const params = new URLSearchParams(location.search);
+    const uuidPattern = /^[A-Za-z0-9_-]{8,64}$/;
+    let playerUuid = params.get('id') || '';
+    if (!uuidPattern.test(playerUuid)) {
+      try { playerUuid = localStorage.getItem('sinmai_uuid') || ''; } catch {}
+    }
+    if (!uuidPattern.test(playerUuid)) {
+      playerUuid = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + '-' + Math.random().toString(16).slice(2, 10));
+    }
+    try { localStorage.setItem('sinmai_uuid', playerUuid); } catch {}
+
+    const shareUrl = (() => {
+      const u = new URL(location.href);
+      u.searchParams.set('id', playerUuid);
+      return u.toString();
+    })();
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(shareUrl);
+        copyBtn.textContent = '已复制';
+        setTimeout(() => { copyBtn.textContent = '复制存档链接'; }, 1800);
+      } catch {
+        prompt('复制你的云端存档链接（换设备打开可继承存档）：', shareUrl);
+      }
+    });
+
+    const args = params.getAll('arg');
+    const contentServer = params.get('contentServer') || location.origin;
+    const explicitTitleServer = params.get('titleServer') || '';
+    const candidateTitleServer = explicitTitleServer || location.origin;
+    if (!args.some(a => a.startsWith('--content-server'))) args.push('--content-server=' + contentServer);
+
+    (async () => {
+      let hasTitleServer = Boolean(explicitTitleServer);
+      if (!hasTitleServer) {
+        try {
+          const probe = await fetch(candidateTitleServer.replace(/\/+$/, '') + '/health', { cache: 'no-store' });
+          if (probe.ok) {
+            const info = await probe.json();
+            hasTitleServer = Boolean(info && info.ok);
+          }
+        } catch {}
+      }
+      if (hasTitleServer) {
+        if (!args.some(a => a.startsWith('--title-server'))) args.push('--title-server=' + candidateTitleServer);
+        if (!args.some(a => a.startsWith('--player-uuid'))) args.push('--player-uuid=' + playerUuid);
+        if (params.get('launcher') !== '1' && !args.includes('--launcher')) args.push('--auto-start');
+      }
+      const buildVersion = new URL(document.getElementById("unity-loader").src).searchParams.get("v");
+      const versioned = path => `${path}?v=${buildVersion}`;
+#if PROGRESSIVE_ASSET_LOADING
+      const primaryDataUrls = {{{ JSON.stringify(PRIMARY_DATA_FILES) }}}.map(versioned);
+      const secondaryDataUrls = {{{ JSON.stringify(SECONDARY_DATA_FILES) }}}.map(versioned);
+      const cachedData = new Set([...primaryDataUrls, ...secondaryDataUrls]);
+#else
+      const dataUrl = versioned("Build/{{{ DATA_FILENAME }}}");
+      const cachedData = new Set([dataUrl]);
+#endif
+      await createUnityInstance(canvas, {
+        arguments: args,
+#if PROGRESSIVE_ASSET_LOADING
+        primaryDataUrls,
+        secondaryDataUrls,
+#else
+        dataUrl,
+#endif
+        cacheControl(url) {
+          if (cachedData.has(url)) return buildVersion ? "immutable" : "must-revalidate";
+          return /\.bundle(?:$|\?)/.test(url) ? "must-revalidate" : "no-store";
+        },
+        frameworkUrl: versioned("Build/{{{ FRAMEWORK_FILENAME }}}"),
+        codeUrl: versioned("Build/{{{ CODE_FILENAME }}}"),
+        streamingAssetsUrl: "StreamingAssets",
+        autoSyncPersistentDataPath: true,
+        companyName: {{{ JSON.stringify(COMPANY_NAME) }}},
+        productName: {{{ JSON.stringify(PRODUCT_NAME) }}},
+        productVersion: {{{ JSON.stringify(PRODUCT_VERSION) }}}
+      }, progress => {
+        const pct = Math.round(progress * 100);
+        bar.style.width = pct + '%';
+        status.textContent = `正在加载游戏资源 ${pct}%`;
+      });
+      loader.remove();
+      if (hasTitleServer) {
+        saveLabel.textContent = `存档 ${playerUuid.slice(0, 8)}`;
+        savePill.style.display = 'flex';
+        setTimeout(() => { savePill.style.opacity = '0.55'; }, 5000);
+      }
+      canvas.focus();
+    })().catch(error => { status.textContent = '加载失败：' + String(error); console.error(error); });
+  </script>
+</body>
+</html>

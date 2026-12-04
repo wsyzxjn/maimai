@@ -1,0 +1,26 @@
+SubShader {
+  Tags {"Queue"="Transparent" "RenderType"="Transparent" "CanUseSpriteAtlas"="True" "IgnoreProjector"="True"}
+  Cull Off ZWrite Off ZTest LEqual Blend One OneMinusSrcAlpha
+  Pass { CGPROGRAM
+  #pragma vertex vert
+  #pragma fragment frag
+  #include "UnityCG.cginc"
+  sampler2D _MainTex; float4 _Color; float _Amount, _Flip;
+  struct In {float4 vertex:POSITION;float4 color:COLOR;float2 uv:TEXCOORD0;};
+  struct Out {float4 vertex:SV_POSITION;float4 color:COLOR;float2 uv:TEXCOORD0;};
+  Out vert(In i){Out o;o.vertex=UnityObjectToClipPos(i.vertex);o.color=i.color*_Color;o.uv=i.uv;return o;}
+  float4 frag(Out i):SV_Target {
+   float4 c=tex2D(_MainTex,i.uv);
+   float2 p=i.uv-.5;
+   float angle=atan2(abs(p.x),max(abs(p.y),1e-20));
+   float2 signP=p;
+   if(_Flip!=0){if(p.y>0)angle-=3.14159274;signP=-p;}
+   else {if(p.y<0)angle-=3.14159274;}
+   if(min(signP.x,signP.y)<0 && max(signP.x,signP.y)>=0)angle=-angle;
+   angle=angle*57.295780+180;
+   if(_Flip!=0 ? (_Amount*360<angle) : (angle<_Amount*360))c.a=0;
+   c*=i.color;c.rgb*=c.a;return c;
+  }
+  ENDCG }
+ }
+}

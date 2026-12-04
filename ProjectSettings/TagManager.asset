@@ -1,0 +1,97 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!78 &1
+TagManager:
+  serializedVersion: 2
+  tags: []
+  layers:
+  - Default
+  - TransparentFX
+  - Ignore Raycast
+  - 
+  - Water
+  - UI
+  - 
+  - 
+  - Overlay
+  - 
+  - 
+  - 
+  - CMN_BG
+  - CMN_SubBG
+  - CMN_BG_3D
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  - 
+  m_SortingLayers:
+  - name: BackGround
+    uniqueID: 4126203451
+    locked: 0
+  - name: CommonHUD
+    uniqueID: 2314986327
+    locked: 0
+  - name: GameMovie
+    uniqueID: 3909530499
+    locked: 0
+  - name: Default
+    uniqueID: 0
+    locked: 0
+  - name: SlideNote
+    uniqueID: 1626185067
+    locked: 0
+  - name: Note
+    uniqueID: 1045266693
+    locked: 0
+  - name: TouchNote
+    uniqueID: 2458772143
+    locked: 0
+  - name: TouchHold
+    uniqueID: 3526349461
+    locked: 0
+  - name: NoteEffect
+    uniqueID: 1359497669
+    locked: 0
+  - name: NoteJudge
+    uniqueID: 2140643781
+    locked: 0
+  - name: PleaseWait
+    uniqueID: 1108629781
+    locked: 0
+  - name: Blur
+    uniqueID: 1448052491
+    locked: 0
+  - name: Button
+    uniqueID: 1868630425
+    locked: 0
+  - name: UI
+    uniqueID: 4118885717
+    locked: 0
+  - name: Effect
+    uniqueID: 3792357119
+    locked: 0
+  - name: Fade
+    uniqueID: 2448557593
+    locked: 0
+  - name: Common
+    uniqueID: 855259267
+    locked: 0
+  - name: Mask
+    uniqueID: 1748299159
+    locked: 0
+  - name: TouchEvent
+    uniqueID: 214026337
+    locked: 0

@@ -1,0 +1,65 @@
+SubShader {
+  Tags { "Queue"="Transparent" "RenderType"="Transparent" "IgnoreProjector"="True" }
+  Cull Back ZWrite Off ZTest LEqual Blend SrcAlpha OneMinusSrcAlpha
+  ColorMask RGB
+  Pass {
+  CGPROGRAM
+  #pragma target 3.0
+  #pragma vertex vert
+  #pragma fragment frag
+  #pragma shader_feature _ROTATE_FLOOR_ON
+
+ #include "UnityCG.cginc"
+ sampler2D _MainTex, _Tex2;
+ float4 _MainTex_ST, _Tex2_ST, _texcoord_ST, _Color;
+ float _Opacity, _Exposure;
+ struct appdata { float4 vertex:POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; };
+ struct v2f { float4 vertex:SV_POSITION; float4 color:COLOR; float2 uv:TEXCOORD0; float4 screen:TEXCOORD1; };
+ v2f vert(appdata v) {
+  v2f o; o.vertex=UnityObjectToClipPos(v.vertex); o.color=v.color;
+  o.uv=TRANSFORM_TEX(v.uv,_texcoord); o.screen=ComputeScreenPos(o.vertex); return o;
+ }
+
+
+ float OriginalAngle(float2 p) {
+  float q=min(abs(p.x),abs(p.y))/max(max(abs(p.x),abs(p.y)),1e-20),q2=q*q;
+  float a=q*((((.020835*q2-.085133)*q2+.180141)*q2-.330299)*q2+.999866);
+  if(abs(p.x)<abs(p.y))a=1.570796-a;
+  if(p.x<0)a-=3.14159274;
+  if(min(p.x,p.y)<0 && max(p.x,p.y)>=0)a=-a;
+  return a+3.141593;
+ }
+
+ float4 _Color_A,_Color_B,_Color_C,_Color_D,_Color_E,_Color_F;
+ float _Color_Count,_Repeat_Count,_Rotate_Speed,_In_Key,_Out_Key,_OutLine_FallOff;
+
+  float4 frag(v2f i):SV_Target {
+
+   float a=OriginalAngle(i.uv*2-1)*_Repeat_Count;
+   float band=frac(a*.795775),edge=frac(a*.795775+.03);
+   float count=floor(_Color_Count), rotation=_Rotate_Speed*_Time.y;
+   #if defined(_ROTATE_FLOOR_ON)
+   rotation=floor(rotation);
+   #endif
+   float sector=frac(frac(a*.159155)+rotation/count);
+   float3 c=sector>=5/count?_Color_F.rgb:sector>=4/count?_Color_E.rgb:sector>=3/count?_Color_D.rgb:sector>=2/count?_Color_C.rgb:sector>=1/count?_Color_B.rgb:_Color_A.rgb;
+   float2 dots=frac((i.screen.xy/i.screen.w*2-1)*64)-.5;
+   float dotValue=pow(1-length(dots),2);
+   float r=length(i.uv-.5),life=i.color.a;
+   float ripple=frac(r*4-(1-life)*2);
+   float pulse=ripple<=.8?1.125*ripple*ripple+.1:ripple<=.82?(ripple-.8)*-25+1:(ripple-.82)*-2.777778+.5;
+   float dim=edge<=.56?1:1-saturate((dotValue*pulse-.1)*24+.1);
+   float radial=abs(r-.25)*3+.25;
+   c=lerp(c,c*radial,dim);
+   if(band<=.5)c=radial.xxx;
+   float alpha=saturate((r-saturate((1-life)/_In_Key))*-3-.5)*saturate((saturate(life/_Out_Key)+r)*2-1);
+   alpha*=r<=.5?(band<=.5?.5:1):0;
+   float fall=_OutLine_FallOff*.2499+.25;
+   alpha*=saturate(1-(r-fall)/(.5-fall));
+   return float4(c,alpha*.75);
+
+  }
+  ENDCG
+  }
+ }
+}

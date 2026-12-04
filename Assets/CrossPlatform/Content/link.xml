@@ -1,0 +1,8 @@
+<linker>
+  <!-- The game's tables and tag index are populated by XmlSerializer. -->
+  <assembly fullname="Assembly-CSharp">
+    <type fullname="Manager.MaiStudio.Serialize.*" preserve="all" />
+    <type fullname="TagList" preserve="all" />
+    <type fullname="TagTip" preserve="all" />
+  </assembly>
+</linker>

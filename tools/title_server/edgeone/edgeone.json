@@ -1,0 +1,12 @@
+{
+  "name": "sinmai-title-server",
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        { "key": "Access-Control-Allow-Origin", "value": "*" },
+        { "key": "Access-Control-Expose-Headers", "value": "Bearer" }
+      ]
+    }
+  ]
+}

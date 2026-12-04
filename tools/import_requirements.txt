@@ -1,0 +1,4 @@
+UnityPy>=1.20,<2
+TypeTreeGeneratorAPI>=0.0.10,<1
+PyYAML>=6,<7
+pycryptodome>=3,<4
