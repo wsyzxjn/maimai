@@ -13,7 +13,7 @@
     "test": "tsx --test tests/protocol.test.ts"
   },
   "dependencies": {
-    "hono": "^4.7.0"
+    "hono": "^4.13.26"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250401.0",
